@@ -21,6 +21,8 @@ flowchart TB
 
 (Since Build 4 all layers exist: `src/http` routes, `src/services`, `src/domain` rules and `src/repositories`. Services receive the repository and the payment gateway as arguments; they never import them. That lets Build 5 swap the in-memory repository for SQLite without touching the services.)
 
+The browser side is described in `docs/frontend.md`.
+
 ## 2. Data model
 
 ```mermaid

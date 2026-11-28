@@ -83,7 +83,7 @@ test('serves index.html for / and a js file with the right type', async () => {
   const home = await request('GET', '/');
   assert.equal(home.status, 200);
   assert.match(home.headers['content-type'], /text\/html/);
-  const js = await request('GET', '/js/health.js');
+  const js = await request('GET', '/js/api.js');
   assert.match(js.headers['content-type'], /javascript/);
 });
 

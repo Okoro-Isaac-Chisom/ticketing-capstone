@@ -1,0 +1,74 @@
+/* Plain CSS, no framework. Colours were chosen for good contrast (text on white is at least 4.5:1). */
+:root {
+  --text: #1a1a1a;
+  --muted: #4a4a4a;
+  --bg: #ffffff;
+  --panel: #f4f6f8;
+  --line: #c9d1d9;
+  --primary: #0b5cad;
+  --primary-text: #ffffff;
+  --danger: #b3261e;
+  --ok: #1b6e3c;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); line-height: 1.5; }
+main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.75rem; margin: 0.5rem 0 1rem; }
+h2 { font-size: 1.25rem; }
+a { color: var(--primary); }
+
+/* Keyboard users must always see where they are. */
+:focus-visible { outline: 3px solid #ffb703; outline-offset: 2px; }
+
+.skip-link { position: absolute; left: -999px; top: 0; background: var(--bg); padding: 0.5rem 1rem; z-index: 10; }
+.skip-link:focus { left: 0; }
+
+.site-header { background: var(--primary); padding: 0.75rem 1rem; }
+.site-title { color: var(--primary-text); font-weight: 700; text-decoration: none; font-size: 1.1rem; }
+
+/* ----- forms ----- */
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.75rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+.field { display: flex; flex-direction: column; gap: 0.25rem; }
+.field.checkbox { flex-direction: row; align-items: center; gap: 0.5rem; }
+label { font-weight: 600; }
+input, select { font: inherit; padding: 0.5rem; border: 1px solid #6b7580; border-radius: 6px; background: #fff; color: var(--text); }
+input[aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
+.field-error, .form-error { color: var(--danger); margin: 0; font-weight: 600; }
+.field-error:empty, .form-error:empty { display: none; }
+fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem; margin: 0 0 1rem; }
+.choice { display: block; font-weight: 400; padding: 0.25rem 0; }
+
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end; }
+.button { font: inherit; font-weight: 600; padding: 0.55rem 1rem; border-radius: 6px; border: 1px solid var(--primary); background: #fff; color: var(--primary); cursor: pointer; }
+.button.primary { background: var(--primary); color: var(--primary-text); }
+.button:disabled { background: #e3e6ea; border-color: #b6bcc4; color: #3d4249; cursor: not-allowed; }
+
+/* ----- event list ----- */
+.event-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; }
+.event-card { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; background: #fff; }
+.event-card h2 { margin: 0 0 0.25rem; }
+.event-card.is-sold-out { background: var(--panel); }
+.meta { color: var(--muted); margin: 0.1rem 0; }
+.price { font-weight: 700; margin: 0.4rem 0; }
+
+/* Sold out is shown with TEXT as well as colour, so it never depends on colour alone. */
+.badge { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; border: 1px solid var(--ok); color: var(--ok); font-size: 0.9rem; font-weight: 600; }
+.badge.low { border-color: #8a5a00; color: #8a5a00; }
+.badge.sold-out { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+/* ----- event page ----- */
+.tier { display: grid; grid-template-columns: 1fr 1fr auto; gap: 1rem; align-items: end; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 0.75rem; }
+.tier.is-sold-out { background: var(--panel); }
+.tier h3 { margin: 0; }
+.summary { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+.summary dt { font-weight: 600; }
+.summary dd { margin: 0; }
+.countdown { font-size: 1.25rem; font-weight: 700; padding: 0.5rem 0.75rem; background: var(--panel); border-radius: 6px; display: inline-block; }
+.countdown.warn { background: var(--danger); color: #fff; }
+
+@media (max-width: 40rem) {
+  .tier { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+}

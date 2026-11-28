@@ -3,11 +3,64 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Event Ticketing</title>
+  <title>Events | Event Ticketing</title>
+  <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
-  <h1>Event Ticketing</h1>
-  <p id="status">Checking the server...</p>
-  <script type="module" src="/js/health.js"></script>
+  <a class="skip-link" href="#main">Skip to the events</a>
+  <header class="site-header">
+    <a class="site-title" href="/index.html">Event Ticketing</a>
+  </header>
+
+  <main id="main">
+    <h1>Find an event</h1>
+
+    <!-- Every control has a visible label. The form is submitted with a button. -->
+    <form id="filters" class="filters" novalidate>
+      <div class="field">
+        <label for="q">Search</label>
+        <input id="q" name="q" type="search" placeholder="Title or venue">
+      </div>
+      <div class="field">
+        <label for="city">City</label>
+        <select id="city" name="city"><option value="">All cities</option></select>
+      </div>
+      <div class="field">
+        <label for="from">From date</label>
+        <input id="from" name="from" type="date">
+      </div>
+      <div class="field">
+        <label for="to">To date</label>
+        <input id="to" name="to" type="date">
+      </div>
+      <div class="field">
+        <label for="maxPrice">Maximum price (₦)</label>
+        <input id="maxPrice" name="maxPrice" type="number" min="0" step="1" inputmode="numeric" aria-describedby="maxPrice-error">
+        <p id="maxPrice-error" class="field-error" role="alert"></p>
+      </div>
+      <div class="field">
+        <label for="sort">Sort by</label>
+        <select id="sort" name="sort">
+          <option value="date">Date (soonest first)</option>
+          <option value="price">Price (cheapest first)</option>
+          <option value="availability">Availability (most seats first)</option>
+        </select>
+      </div>
+      <div class="field checkbox">
+        <input id="onlyAvailable" name="onlyAvailable" type="checkbox">
+        <label for="onlyAvailable">Only events with seats left</label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="button primary">Search</button>
+        <button type="reset" class="button" id="reset">Clear</button>
+      </div>
+    </form>
+
+    <p id="result-count" role="status"></p>
+    <p id="results-error" class="form-error" role="alert"></p>
+    <ul id="results" class="event-list"></ul>
+  </main>
+
+  <script type="module" src="/js/home-main.js"></script>
 </body>
 </html>

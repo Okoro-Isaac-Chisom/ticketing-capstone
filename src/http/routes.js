@@ -1,15 +1,7 @@
 import { DomainError } from '../domain/errors.js';
 
-// Route handlers only translate HTTP <-> service calls. No business rules here.
-
-// Until Build 7 (login), the caller says who they are with the x-user-id header.
-function requireUser(req) {
-  const id = req.headers['x-user-id'];
-  if (typeof id !== 'string' || id.trim() === '' || id.length > 100) {
-    throw new DomainError('UNAUTHENTICATED', 'Send your user id in the x-user-id header');
-  }
-  return id.trim();
-}
+// Route handlers only translate HTTP <-> service calls, and run the guards.
+// Business rules live in src/domain and src/services.
 
 // A body must be a JSON object (not an array, string or number).
 // A missing body counts as {} so the service can report what is missing.
@@ -41,52 +33,62 @@ export function registerRoutes(router, services) {
   router.add('GET', '/health', () => ({ status: 200, body: { status: 'ok' } }));
   if (!services) return; // Build 3 tests register only /health
 
-  const { eventService, bookingService } = services;
+  const { eventService, bookingService, authService, guards } = services;
+  const { requireUser, optionalUser, requireRole } = guards;
 
-  // ----- events -----
+  // The two common checks, in one place so no route can forget one:
+  const organizerOnly = async (req) => requireRole(await requireUser(req), 'organizer');
+  const attendeeOnly = async (req) => requireRole(await requireUser(req), 'attendee');
+
+  // ----- accounts -----
+  router.add('POST', '/api/auth/signup', async ({ body }) => ({ status: 201, body: await authService.signup(asObject(body)) }));
+  router.add('POST', '/api/auth/login', async ({ body }) => ({ body: await authService.login(asObject(body)) }));
+  router.add('GET', '/api/auth/me', async ({ req }) => ({ body: { user: await requireUser(req) } }));
+
+  // ----- events (organizers) -----
   router.add('POST', '/api/events', async ({ req, body }) => ({
     status: 201,
-    body: await eventService.createEvent(requireUser(req), asObject(body)),
+    body: await eventService.createEvent((await organizerOnly(req)).id, asObject(body)),
   }));
-
   router.add('POST', '/api/events/:id/tiers', async ({ req, params, body }) => ({
     status: 201,
-    body: await eventService.addTier(requireUser(req), params.id, asObject(body)),
+    body: await eventService.addTier((await organizerOnly(req)).id, params.id, asObject(body)),
   }));
-
   router.add('POST', '/api/events/:id/publish', async ({ req, params }) => ({
-    body: await eventService.publish(requireUser(req), params.id),
+    body: await eventService.publish((await organizerOnly(req)).id, params.id),
   }));
-
   router.add('POST', '/api/events/:id/unpublish', async ({ req, params }) => ({
-    body: await eventService.unpublish(requireUser(req), params.id),
+    body: await eventService.unpublish((await organizerOnly(req)).id, params.id),
+  }));
+  router.add('GET', '/api/my/events', async ({ req }) => ({
+    body: { events: await eventService.listForOrganizer((await organizerOnly(req)).id) },
   }));
 
+  // ----- events (public) -----
   router.add('GET', '/api/events', async ({ query }) => {
     const { criteria, sortBy } = criteriaFromQuery(query);
     return { body: { events: await eventService.searchEvents(criteria, sortBy) } };
   });
-
   router.add('GET', '/api/events/:id', async ({ req, params }) => ({
-    // Reading is public, but a draft is shown only to its organizer (if they sent their id).
-    body: await eventService.getEvent(params.id, req.headers['x-user-id']),
+    // Reading is public, but a draft is shown only to its organizer.
+    body: await eventService.getEvent(params.id, (await optionalUser(req))?.id),
   }));
 
-  // ----- bookings -----
+  // ----- bookings (attendees, and only their OWN) -----
+  router.add('GET', '/api/bookings', async ({ req }) => ({
+    body: { bookings: await bookingService.listForUser((await attendeeOnly(req)).id) },
+  }));
   router.add('POST', '/api/bookings', async ({ req, body }) => ({
     status: 201,
-    body: await bookingService.book(requireUser(req), asObject(body)),
+    body: await bookingService.book((await attendeeOnly(req)).id, asObject(body)),
   }));
-
   router.add('POST', '/api/bookings/:reference/pay', async ({ req, params, body }) => ({
-    body: await bookingService.pay(requireUser(req), params.reference, asObject(body)),
+    body: await bookingService.pay((await attendeeOnly(req)).id, params.reference, asObject(body)),
   }));
-
   router.add('POST', '/api/bookings/:reference/cancel', async ({ req, params }) => ({
-    body: await bookingService.cancel(requireUser(req), params.reference),
+    body: await bookingService.cancel((await attendeeOnly(req)).id, params.reference),
   }));
-
   router.add('GET', '/api/bookings/:reference', async ({ req, params }) => ({
-    body: await bookingService.getBooking(requireUser(req), params.reference),
+    body: await bookingService.getBooking((await attendeeOnly(req)).id, params.reference),
   }));
 }

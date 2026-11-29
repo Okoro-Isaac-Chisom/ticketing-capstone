@@ -1,5 +1,6 @@
 import { getEvent, createBooking, pay, cancelBooking, ApiError } from '../api.js';
 import { el, clear } from '../ui.js';
+import { getSession, redirectToLogin } from '../session.js';
 import { formatPrice, formatDate, checkQuantity, secondsLeft, formatCountdown, MAX_TICKETS } from '../format.js';
 
 // Counts down to `expiresAtMs`, writing "Seats held for 09:41" into `node` every second.
@@ -113,6 +114,7 @@ function render(root, eventId, initial) {
 
   async function reserve(tier, quantity, button) {
     pageMessage.textContent = '';
+    if (!getSession()) return redirectToLogin(); // booking needs an account; we come back here afterwards
     button.disabled = true;
     button.textContent = 'Reserving...';
     try {
@@ -122,6 +124,7 @@ function render(root, eventId, initial) {
       pageMessage.textContent = messageFor(err);
       await refresh(); // someone may have taken the seats: show the real numbers
     }
+    return undefined;
   }
 
   async function refresh() {
@@ -170,16 +173,22 @@ function render(root, eventId, initial) {
     );
     heading.focus(); // move keyboard and screen-reader focus to the new step
 
-    stopCountdown = startCountdown({
-      node: countdown,
-      expiresAtMs: Date.parse(booking.expiresAt),
-      onExpire: () => {
-        payButton.disabled = true;
-        payError.textContent = 'Your hold has expired and the seats were released. Please choose your tickets again.';
-        cancelBooking(booking.reference).catch(() => {}); // the server may have released it already
-        cancelButton.textContent = 'Choose tickets again';
-      },
-    });
+    // The countdown needs a hold time from the server. The real server only sends one from
+    // Build 8 (expiring bookings), so until then we show no countdown rather than a false one.
+    if (booking.expiresAt) {
+      stopCountdown = startCountdown({
+        node: countdown,
+        expiresAtMs: Date.parse(booking.expiresAt),
+        onExpire: () => {
+          payButton.disabled = true;
+          payError.textContent = 'Your hold has expired and the seats were released. Please choose your tickets again.';
+          cancelBooking(booking.reference).catch(() => {}); // the server may have released it already
+          cancelButton.textContent = 'Choose tickets again';
+        },
+      });
+    } else {
+      countdown.hidden = true;
+    }
 
     payForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -219,7 +228,7 @@ function render(root, eventId, initial) {
         el('dt', { text: 'Tickets' }), el('dd', { text: `${booking.quantity} × ${tier.name}` }),
         el('dt', { text: 'Paid' }), el('dd', { text: formatPrice(booking.totalCents) }),
       ]),
-      el('p', {}, [el('a', { href: '/index.html', text: 'Back to all events' })]),
+      el('p', {}, [el('a', { href: '/tickets.html', text: 'View my tickets' }), ' · ', el('a', { href: '/index.html', text: 'Back to all events' })]),
     );
     heading.focus();
   }

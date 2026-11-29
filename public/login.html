@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in | Event Ticketing</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to the forms</a>
+  <header class="site-header" id="site-header"><a class="site-title" href="/index.html">Event Ticketing</a></header>
+
+  <main id="main">
+    <h1>Log in or create an account</h1>
+    <p id="already" class="panel" hidden></p>
+
+    <div class="two-col">
+      <form id="login-form" class="panel" novalidate>
+        <h2>Log in</h2>
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" name="email" type="email" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <p id="login-error" class="form-error" role="alert"></p>
+        <button type="submit" class="button primary">Log in</button>
+      </form>
+
+      <form id="signup-form" class="panel" novalidate>
+        <h2>Create an account</h2>
+        <div class="field">
+          <label for="signup-name">Your name</label>
+          <input id="signup-name" name="name" type="text" autocomplete="name" required>
+        </div>
+        <div class="field">
+          <label for="signup-email">Email</label>
+          <input id="signup-email" name="email" type="email" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <label for="signup-password">Password (at least 8 characters)</label>
+          <input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+        </div>
+        <div class="field">
+          <label for="signup-role">I want to</label>
+          <select id="signup-role" name="role">
+            <option value="attendee">Buy tickets (attendee)</option>
+            <option value="organizer">Run events (organizer)</option>
+          </select>
+        </div>
+        <p id="signup-error" class="form-error" role="alert"></p>
+        <button type="submit" class="button primary">Create account</button>
+      </form>
+    </div>
+  </main>
+
+  <script type="module" src="/js/login-main.js"></script>
+</body>
+</html>

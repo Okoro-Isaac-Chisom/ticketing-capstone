@@ -10,8 +10,11 @@ Plain HTML, CSS and JavaScript. No framework and no build step: the browser load
 | `public/js/home-main.js`, `event-main.js` | One line each: start the page's code |
 | `public/js/pages/home.js` | Browse, search, filter, sort |
 | `public/js/pages/event.js` | Choose tickets, checkout with a countdown, pay, confirmation |
-| `public/js/api.js` | **The only file that gets data.** Pages never call `fetch` |
-| `public/js/mockData.js` | Fake events used by `api.js` for now |
+| `public/js/pages/login.js`, `tickets.js`, `organizer.js` | Login and signup, my tickets, the organizer dashboard |
+| `public/js/api.js` | **The only file that gets data.** It calls the real server with `fetch` and sends the token. Pages never call `fetch` |
+| `public/js/session.js` | Remembers the logged-in person (token and user) and checks safe redirects |
+| `public/js/nav.js` | The header links, which depend on who is logged in |
+| `public/js/mockApi.js`, `mockData.js` | The Build 6 fake backend. No page uses it now; tests use it and check its shapes match the real API |
 | `public/js/format.js` | Money, dates, quantity checks and countdown text (pure functions) |
 | `public/js/ui.js` | `el()` builds DOM nodes using text only, never `innerHTML` |
 | `public/css/styles.css` | All styling |
@@ -20,14 +23,13 @@ Plain HTML, CSS and JavaScript. No framework and no build step: the browser load
 
 ```mermaid
 flowchart LR
-  page[pages/home.js, pages/event.js] --> api[api.js]
-  api --> mock[mockData.js]
-  api -. Build 7 .-> server[(Real API /api/...)]
+  page[pages/*.js] --> api[api.js]
+  api --> session[session.js]
+  api --> server[(Real API /api/...)]
 ```
 
-In Build 7 only `api.js` changes: each function calls the real endpoint in `docs/api-examples.md`
-and returns the same shape. A test (`CONTRACT` in `test/frontend.test.js`) already checks that the mock
-and the real server have the same fields.
+Since Build 7 `api.js` calls the real endpoints in `docs/api-examples.md`. The pages did not need to change much
+because it returns the same shapes the Build 6 mock did (a `CONTRACT` test in `test/frontend.test.js` keeps the mock honest).
 
 ## Rules the code follows
 
@@ -38,7 +40,14 @@ and the real server have the same fields.
 - **Payment** uses a mock card chosen from a list. The page never asks for a card number.
 - **Accessibility:** every control has a label, actions are buttons and navigation is links, errors use `role="alert"`, the countdown uses `role="timer"`, and focus moves to the next step.
 
+## Login in the browser
+
+- `api.js` sends `Authorization: Bearer <token>` on protected calls and forgets the session if the server answers `UNAUTHENTICATED`.
+- Hiding a link or a form (for example "My events" for attendees) only makes the page tidy. **The server checks the role on every request.**
+- After login the page returns to where the person came from (`?next=`), but only to a path on this site.
+- A click handler must save `e.currentTarget` in a variable **before** any `await` (it is `null` afterwards). A test checks this.
+
 ## Known gap
 
-The hold countdown comes from `expiresAt` in the mock. The real server adds expiry in Build 8,
-so until then the real API will not send `expiresAt`.
+The hold countdown needs `expiresAt` from the server. The real server adds expiry in Build 8, so until then checkout shows no countdown
+(better than a false one).

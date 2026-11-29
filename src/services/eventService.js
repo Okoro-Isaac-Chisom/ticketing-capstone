@@ -56,6 +56,14 @@ export function createEventService({ repo }) {
       return repo.updateEvent({ ...event, status: 'DRAFT' });
     },
 
+    // The organizer's OWN events (drafts included), each with its tiers.
+    async listForOrganizer(userId) {
+      const [events, tiers] = await Promise.all([repo.listEvents(), repo.listTiers()]);
+      return events
+        .filter((e) => e.organizerId === userId)
+        .map((event) => ({ event, tiers: tiers.filter((t) => t.eventId === event.id).map(withSeatsLeft) }));
+    },
+
     // One event with its tiers. A draft is only visible to its organizer.
     async getEvent(eventId, userId) {
       const event = await loadEvent(eventId);

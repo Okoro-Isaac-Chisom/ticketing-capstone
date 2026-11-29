@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/http/app.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
+import { makeUser, TEST_SECRET } from './helpers.js';
 
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
 
@@ -16,18 +17,30 @@ export function defineApiTests(label, makeRepo) {
 describe(label, () => {
 let server;
 let base;
+let repo;
+const tokens = new Map(); // test user name -> bearer token
 before(async () => {
-  server = createApp({ publicDir, repo: makeRepo(), gateway: countingGateway, logger: { error() {} } });
+  repo = makeRepo();
+  tokens.clear();
+  server = createApp({ publicDir, repo, tokenSecret: TEST_SECRET, gateway: countingGateway, logger: { error() {} } });
   await new Promise((resolve) => server.listen(0, resolve)); // port 0 = any free port
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => new Promise((resolve) => server.close(resolve)));
 
+// A name like "org-1" becomes an ORGANIZER account, anything else an ATTENDEE (created once, then reused).
+async function tokenFor(name) {
+  if (!tokens.has(name)) {
+    tokens.set(name, (await makeUser(repo, { name, role: name.startsWith('org') ? 'organizer' : 'attendee' })).token);
+  }
+  return tokens.get(name);
+}
+
 // Send a real HTTP request. Every error must have the SAME shape, so we check it here once.
 async function api(method, path, { user, body } = {}) {
   const res = await fetch(base + path, {
     method,
-    headers: { ...(user ? { 'x-user-id': user } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+    headers: { ...(user ? { authorization: `Bearer ${await tokenFor(user)}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json();

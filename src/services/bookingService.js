@@ -111,6 +111,15 @@ export function createBookingService({ repo, gateway }) {
       return repo.getBookingByReference(reference);
     },
 
+    // A person's OWN bookings, newest first, with the event and tier names for display.
+    async listForUser(userId) {
+      const bookings = await repo.listBookingsByUser(userId);
+      return Promise.all(bookings.map(async (b) => {
+        const [event, tier] = await Promise.all([repo.getEvent(b.eventId), repo.getTier(b.tierId)]);
+        return { ...b, eventTitle: event?.title, eventStartsAt: event?.startsAt, tierName: tier?.name };
+      }));
+    },
+
     async getBooking(userId, reference) {
       const booking = await loadBooking(reference);
       assertOwner(booking, userId);

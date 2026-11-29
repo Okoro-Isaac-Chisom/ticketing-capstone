@@ -9,6 +9,8 @@ import { createMemoryRepository } from '../repositories/memory.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { createEventService } from '../services/eventService.js';
 import { createBookingService } from '../services/bookingService.js';
+import { createAuthService } from '../services/authService.js';
+import { createGuards } from './guards.js';
 
 const MAX_BODY_BYTES = 1_000_000; // refuse request bodies over 1 MB
 
@@ -16,6 +18,8 @@ const MAX_BODY_BYTES = 1_000_000; // refuse request bodies over 1 MB
 const STATUS_BY_CODE = {
   VALIDATION: 400,
   UNAUTHENTICATED: 401,
+  INVALID_CREDENTIALS: 401,
+  EMAIL_TAKEN: 409,
   PAYMENT_DECLINED: 402,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
@@ -41,7 +45,9 @@ export function createApp({
   publicDir,
   repo = createMemoryRepository(),
   gateway = createMockPaymentGateway(),
-  router = buildRouter({ repo, gateway }),
+  tokenSecret,
+  now = Date.now,
+  router = buildRouter({ repo, gateway, tokenSecret, now }),
   logger = console,
 } = {}) {
   const root = path.resolve(publicDir);
@@ -108,11 +114,15 @@ export function createApp({
 }
 
 // The services get their repository and gateway as arguments (they never import them).
-function buildRouter({ repo, gateway }) {
+function buildRouter({ repo, gateway, tokenSecret, now }) {
+  if (typeof tokenSecret !== 'string') throw new Error('createApp needs a tokenSecret');
+  const authService = createAuthService({ repo, tokenSecret, now });
   const router = createRouter();
   registerRoutes(router, {
     eventService: createEventService({ repo }),
     bookingService: createBookingService({ repo, gateway }),
+    authService,
+    guards: createGuards({ authService }),
   });
   return router;
 }
@@ -136,7 +146,11 @@ async function readJsonBody(req) {
 }
 
 function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    ...(status === 401 ? { 'WWW-Authenticate': 'Bearer' } : {}),
+  });
   res.end(JSON.stringify(body));
 }
 

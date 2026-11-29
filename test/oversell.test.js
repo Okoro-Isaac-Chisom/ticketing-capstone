@@ -9,6 +9,7 @@ import { createBookingService } from '../src/services/bookingService.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
 import { createApp } from '../src/http/app.js';
 import { bookNaively } from '../scripts/lib/naiveBooking.js';
+import { makeUser, TEST_SECRET } from './helpers.js';
 
 const PEOPLE = 50;
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
@@ -82,17 +83,19 @@ for (const [name, makeRepo] of Object.entries(repositories)) {
 test('S08 over HTTP: 50 simultaneous requests for 1 seat give one 201 and 49 409', async () => {
   const db = openDatabase(':memory:');
   const repo = createSqliteRepository(db);
-  const server = createApp({ publicDir, repo, logger: { error() {} } });
+  const server = createApp({ publicDir, repo, tokenSecret: TEST_SECRET, logger: { error() {} } });
   await new Promise((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    const call = (path, user, body) => fetch(base + path, { method: 'POST', headers: { 'x-user-id': user, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-    const event = await (await call('/api/events', 'org-1', { title: 'HTTP Gala', city: 'Lagos', venue: 'Hall', startsAt: '2027-03-20T18:00:00Z' })).json();
-    const tier = await (await call(`/api/events/${event.id}/tiers`, 'org-1', { name: 'G', priceCents: 100, capacity: 1 })).json();
-    await call(`/api/events/${event.id}/publish`, 'org-1');
+    const call = (path, token, body) => fetch(base + path, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+    const organizer = (await makeUser(repo, { role: 'organizer' })).token;
+    const attendees = await Promise.all(Array.from({ length: PEOPLE }, () => makeUser(repo)));
+    const event = await (await call('/api/events', organizer, { title: 'HTTP Gala', city: 'Lagos', venue: 'Hall', startsAt: '2027-03-20T18:00:00Z' })).json();
+    const tier = await (await call(`/api/events/${event.id}/tiers`, organizer, { name: 'G', priceCents: 100, capacity: 1 })).json();
+    await call(`/api/events/${event.id}/publish`, organizer);
 
     const responses = await Promise.all(
-      Array.from({ length: PEOPLE }, (_, i) => call('/api/bookings', `person-${i}`, { eventId: event.id, tierId: tier.id, quantity: 1 })),
+      attendees.map(({ token }) => call('/api/bookings', token, { eventId: event.id, tierId: tier.id, quantity: 1 })),
     );
     const statuses = responses.map((r) => r.status);
     assert.equal(statuses.filter((s) => s === 201).length, 1);

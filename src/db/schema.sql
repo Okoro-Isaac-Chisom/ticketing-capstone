@@ -44,7 +44,10 @@ CREATE TABLE IF NOT EXISTS bookings (
   total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
   status      TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled', 'refunded', 'checked_in')),
   charge_id   TEXT,
-  created_at  TEXT NOT NULL
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT,                                         -- an unpaid booking stops holding seats at this time
+  refund_cents INTEGER CHECK (refund_cents IS NULL OR refund_cents >= 0), -- money returned, whole cents
+  refund_id   TEXT                                          -- the payment provider's id for the refund
 );
 
 CREATE INDEX IF NOT EXISTS idx_tiers_event ON ticket_tiers (event_id);

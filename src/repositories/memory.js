@@ -4,11 +4,15 @@
 //
 // Every method returns COPIES (structuredClone) so a caller can never change
 // stored data by accident; to save a change you must call an update method.
+import { DomainError } from '../domain/errors.js';
+
 export function createMemoryRepository() {
   const events = new Map();       // id        -> event
   const tiers = new Map();        // id        -> tier
   const bookings = new Map();     // id        -> booking
   const byReference = new Map();  // reference -> booking id (O(1) lookup)
+  const users = new Map();        // id        -> user (with passwordHash)
+  const userByEmail = new Map();  // email     -> user id
 
   const copy = (value) => (value === undefined ? undefined : structuredClone(value));
   // Updating something that does not exist is a bug in OUR code, not bad user input.
@@ -44,11 +48,26 @@ export function createMemoryRepository() {
       return true;
     },
 
+    // ----- users -----
+    async insertUser(user) {
+      if (userByEmail.has(user.email)) throw new DomainError('EMAIL_TAKEN', 'That email is already registered');
+      users.set(user.id, copy(user));
+      userByEmail.set(user.email, user.id);
+      return copy(user);
+    },
+    async getUserById(id) { return copy(users.get(id)); },
+    async getUserByEmail(email) { return copy(users.get(userByEmail.get(email))); },
+
     // ----- bookings -----
     async insertBooking(booking) {
       bookings.set(booking.id, copy(booking));
       byReference.set(booking.reference, booking.id);
       return copy(booking);
+    },
+    // A person's own bookings, newest first.
+    async listBookingsByUser(userId) {
+      return [...bookings.values()].filter((b) => b.userId === userId).reverse()
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(copy);
     },
     async getBookingByReference(reference) { return copy(bookings.get(byReference.get(reference))); },
     // Change the status only if it is still `from` (same contract as the SQLite repository).

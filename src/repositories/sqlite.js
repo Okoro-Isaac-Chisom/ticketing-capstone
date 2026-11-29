@@ -20,9 +20,20 @@ const bookingFromRow = (r) => {
   return booking;
 };
 
+import { DomainError } from '../domain/errors.js';
+
+const userFromRow = (r) => r && {
+  id: r.id, name: r.name, email: r.email, role: r.role, passwordHash: r.password_hash, createdAt: r.created_at,
+};
+
 export function createSqliteRepository(db) {
   // Prepared once, reused many times (faster, and always parameterised).
   const sql = {
+    insertUser: db.prepare('INSERT INTO users (id, name, email, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
+    getUserById: db.prepare('SELECT * FROM users WHERE id = ?'),
+    getUserByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
+    listBookingsByUser: db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC, rowid DESC'),
+
     insertEvent: db.prepare('INSERT INTO events (id, organizer_id, title, city, venue, starts_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     getEvent: db.prepare('SELECT * FROM events WHERE id = ?'),
     updateEvent: db.prepare('UPDATE events SET title = ?, city = ?, venue = ?, starts_at = ?, status = ? WHERE id = ?'),
@@ -47,6 +58,20 @@ export function createSqliteRepository(db) {
   // The methods are async to match memory.js (and a future networked database),
   // even though node:sqlite itself is synchronous.
   return {
+    // ----- users -----
+    async insertUser(u) {
+      try {
+        sql.insertUser.run(u.id, u.name, u.email, u.role, u.passwordHash, u.createdAt);
+      } catch (err) {
+        // The UNIQUE constraint is the real guard: two signups at the same moment cannot both win.
+        if (/UNIQUE constraint failed: users\.email/.test(err.message)) throw new DomainError('EMAIL_TAKEN', 'That email is already registered');
+        throw err;
+      }
+      return userFromRow(sql.getUserById.get(u.id));
+    },
+    async getUserById(id) { return userFromRow(sql.getUserById.get(id)); },
+    async getUserByEmail(email) { return userFromRow(sql.getUserByEmail.get(email)); },
+
     // ----- events -----
     async insertEvent(e) {
       sql.insertEvent.run(e.id, e.organizerId, e.title, e.city, e.venue, e.startsAt, e.status, e.createdAt);
@@ -83,6 +108,7 @@ export function createSqliteRepository(db) {
       return bookingFromRow(sql.getBookingByReference.get(b.reference));
     },
     async getBookingByReference(reference) { return bookingFromRow(sql.getBookingByReference.get(reference)); },
+    async listBookingsByUser(userId) { return sql.listBookingsByUser.all(userId).map(bookingFromRow); },
     async updateBooking(b) {
       if (sql.updateBooking.run(b.status, b.chargeId ?? null, b.id).changes !== 1) throw missing('booking', b.id);
       return bookingFromRow(sql.getBookingByReference.get(b.reference));

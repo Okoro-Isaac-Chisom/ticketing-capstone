@@ -72,3 +72,35 @@ fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem; 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+/* ----- header navigation (Build 7) ----- */
+.site-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; }
+.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; }
+.nav a, .nav .who, .link-button { color: var(--primary-text); }
+.nav a { text-decoration: underline; }
+.link-button { background: none; border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 6px; padding: 0.25rem 0.75rem; font: inherit; cursor: pointer; }
+
+/* ----- forms and panels ----- */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+.panel h2 { margin-top: 0; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+.grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem 1rem; margin-bottom: 0.75rem; }
+.field + .field { margin-top: 0.5rem; }
+.two-col .field input, .two-col .field select { width: 100%; }
+
+/* ----- my tickets ----- */
+.booking-list { list-style: none; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+.booking-card { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; background: #fff; }
+.booking-card h2 { margin: 0 0 0.25rem; font-size: 1.1rem; }
+.booking-card.status-cancelled, .booking-card.status-refunded { background: var(--panel); }
+.badge.status-pending { border-color: #8a5a00; color: #8a5a00; }
+.badge.status-paid { border-color: var(--ok); color: var(--ok); }
+.badge.status-cancelled, .badge.status-refunded { border-color: #4a4a4a; color: #4a4a4a; }
+
+/* ----- organizer dashboard ----- */
+.event-admin { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; background: #fff; }
+.event-admin h3 { margin: 0 0 0.25rem; }
+.tier-list { margin: 0.5rem 0; padding-left: 1.25rem; }
+.tier-form { border-top: 1px solid var(--line); margin-top: 0.75rem; padding-top: 0.75rem; }
+.tier-form h4 { margin: 0 0 0.5rem; }
+a.button { display: inline-block; text-decoration: none; }

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My events | Event Ticketing</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#app">Skip to my events</a>
+  <header class="site-header" id="site-header"><a class="site-title" href="/index.html">Event Ticketing</a></header>
+
+  <main id="app" aria-busy="true">
+    <h1>My events</h1>
+    <p id="status-line" role="status">Loading...</p>
+
+    <form id="event-form" class="panel" novalidate hidden>
+      <h2>Create an event</h2>
+      <div class="grid-form">
+        <div class="field">
+          <label for="ev-title">Title</label>
+          <input id="ev-title" name="title" type="text" required>
+        </div>
+        <div class="field">
+          <label for="ev-city">City</label>
+          <input id="ev-city" name="city" type="text" required>
+        </div>
+        <div class="field">
+          <label for="ev-venue">Venue</label>
+          <input id="ev-venue" name="venue" type="text" required>
+        </div>
+        <div class="field">
+          <label for="ev-starts">Starts at</label>
+          <input id="ev-starts" name="startsAt" type="datetime-local" required>
+        </div>
+      </div>
+      <p id="event-error" class="form-error" role="alert"></p>
+      <button type="submit" class="button primary">Create event</button>
+    </form>
+
+    <section id="my-events" aria-label="Your events"></section>
+  </main>
+
+  <script type="module" src="/js/organizer-main.js"></script>
+</body>
+</html>

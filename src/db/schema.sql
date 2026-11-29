@@ -6,11 +6,12 @@ CREATE TABLE IF NOT EXISTS users (
   name       TEXT NOT NULL,
   email      TEXT NOT NULL UNIQUE,
   role       TEXT NOT NULL CHECK (role IN ('organizer', 'attendee', 'staff')),
+  password_hash TEXT NOT NULL,                      -- NEVER the password itself
   created_at TEXT NOT NULL
 );
 
--- organizer_id and user_id are NOT foreign keys to users yet: until Build 7
--- (login) the caller is only an x-user-id header, so no users rows exist.
+-- organizer_id and user_id are not foreign keys: events from Build 5's seed data belong to
+-- a made-up organizer, and SQLite cannot add a foreign key to a table that already has data.
 CREATE TABLE IF NOT EXISTS events (
   id           TEXT PRIMARY KEY,
   organizer_id TEXT NOT NULL,

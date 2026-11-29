@@ -4,7 +4,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatPrice, formatDate, checkQuantity, secondsLeft, formatCountdown } from '../public/js/format.js';
-import * as api from '../public/js/api.js';
+import * as api from '../public/js/mockApi.js';
+import * as realApi from '../public/js/api.js';
+import * as session from '../public/js/session.js';
+import { makeUser, TEST_SECRET } from './helpers.js';
 import { createApp } from '../src/http/app.js';
 import { createMemoryRepository } from '../src/repositories/memory.js';
 
@@ -137,11 +140,13 @@ describe('mock api', () => {
 // ---------- contract: the mock has the SAME SHAPES as the real server ----------
 test('CONTRACT: mock api responses have the same fields as the real API', async () => {
   api.resetMock({ delay: 0 });
-  const server = createApp({ publicDir, repo: createMemoryRepository(), logger: { error() {} } });
+  const repo = createMemoryRepository();
+  const server = createApp({ publicDir, repo, tokenSecret: TEST_SECRET, logger: { error() {} } });
   await new Promise((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
+  const tokens = { org: (await makeUser(repo, { role: 'organizer' })).token, ada: (await makeUser(repo)).token };
   const call = async (method, p, user, body) => (await fetch(base + p, {
-    method, headers: { ...(user ? { 'x-user-id': user } : {}), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+    method, headers: { ...(user ? { authorization: `Bearer ${tokens[user]}` } : {}), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
   })).json();
   const keys = (o) => Object.keys(o).sort();
   try {
@@ -196,28 +201,152 @@ test('RULE: only api.js may call fetch (pages never do)', () => {
 });
 
 test('RULE: every form control in the HTML has a label', () => {
-  for (const name of ['index.html']) {
+  for (const name of ['index.html', 'login.html', 'organizer.html']) {
     const html = readFileSync(path.join(publicDir, name), 'utf8');
     const controls = [...html.matchAll(/<(?:input|select)\b[^>]*\bid="([^"]+)"[^>]*>/g)]
       .filter((m) => !/type="(?:submit|reset|hidden)"/.test(m[0])).map((m) => m[1]);
-    assert.ok(controls.length >= 6);
+    assert.ok(controls.length >= 4, `${name} should have controls`);
     for (const id of controls) assert.ok(html.includes(`for="${id}"`), `${name}: #${id} has no <label for>`);
   }
-  assert.ok(/lang="en"/.test(readFileSync(path.join(publicDir, 'event.html'), 'utf8')));
+  for (const name of ['index.html', 'event.html', 'login.html', 'tickets.html', 'organizer.html']) {
+    assert.ok(/lang="en"/.test(readFileSync(path.join(publicDir, name), 'utf8')), `${name} needs lang`);
+  }
 });
 
 // ---------- the server serves the pages ----------
 test('the server serves the pages, scripts and styles with the right types', async () => {
-  const server = createApp({ publicDir, repo: createMemoryRepository(), logger: { error() {} } });
+  const server = createApp({ publicDir, repo: createMemoryRepository(), tokenSecret: TEST_SECRET, logger: { error() {} } });
   await new Promise((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    for (const [p, type] of [['/', /text\/html/], ['/event.html', /text\/html/], ['/css/styles.css', /text\/css/], ['/js/pages/home.js', /javascript/], ['/js/pages/event.js', /javascript/], ['/js/home-main.js', /javascript/]]) {
+    for (const [p, type] of [['/', /text\/html/], ['/event.html', /text\/html/], ['/css/styles.css', /text\/css/], ['/js/pages/home.js', /javascript/], ['/js/pages/event.js', /javascript/], ['/js/home-main.js', /javascript/], ['/login.html', /text\/html/], ['/tickets.html', /text\/html/], ['/organizer.html', /text\/html/], ['/js/session.js', /javascript/], ['/js/pages/organizer.js', /javascript/]]) {
       const res = await fetch(base + p);
       assert.equal(res.status, 200, p);
       assert.match(res.headers.get('content-type'), type, p);
     }
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+// ---------- Build 7: session and the real api.js ----------
+// A tiny fake of localStorage, so these tests do not need a browser.
+const fakeStorage = () => { const data = new Map(); return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) }; };
+
+describe('session', () => {
+  beforeEach(() => session.useStorage(fakeStorage()));
+
+  test('saves, reads and clears a session', () => {
+    assert.equal(session.getSession(), null);
+    session.saveSession({ token: 't', user: { id: 'u1', name: 'Ada', role: 'attendee' } });
+    assert.equal(session.getSession().user.name, 'Ada');
+    session.clearSession();
+    assert.equal(session.getSession(), null);
+  });
+
+  test('damaged stored data is treated as "not logged in", never a crash', () => {
+    const storage = fakeStorage();
+    session.useStorage(storage);
+    for (const bad of ['not json', '{}', '{"token":5}', '{"token":"t"}', 'null']) {
+      storage.setItem('ticketing.session', bad);
+      assert.equal(session.getSession(), null, bad);
+    }
+  });
+
+  test('safeNext only allows paths on this site (no open redirect)', () => {
+    assert.equal(session.safeNext('/event.html?id=ev-1'), '/event.html?id=ev-1');
+    assert.equal(session.safeNext('/tickets.html'), '/tickets.html');
+    for (const evil of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', 'evil.example', '', null, undefined, 42, '/ok\n/evil', '/<script>']) {
+      assert.equal(session.safeNext(evil), '/index.html', String(evil));
+    }
+    assert.equal(session.safeNext('https://evil.example', '/organizer.html'), '/organizer.html');
+  });
+
+  test('homeFor sends organizers to their dashboard', () => {
+    assert.equal(session.homeFor({ role: 'organizer' }), '/organizer.html');
+    assert.equal(session.homeFor({ role: 'attendee' }), '/index.html');
+    assert.equal(session.homeFor(null), '/index.html');
+  });
+});
+
+describe('real api.js (with a fake fetch)', () => {
+  let calls;
+  const reply = (status, json) => async (path, options) => { calls.push({ path, options }); return { ok: status < 400, status, json: async () => json }; };
+  beforeEach(() => { calls = []; session.useStorage(fakeStorage()); });
+
+  test('public calls send no token; the query string is built from the criteria', async () => {
+    session.saveSession({ token: 'secret-token', user: { id: 'u', name: 'A', role: 'attendee' } });
+    realApi.useFetch(reply(200, { events: [] }));
+    await realApi.listEvents({ q: 'jazz', city: '', maxPriceCents: 500000, onlyAvailable: true, sort: 'price' });
+    assert.equal(calls[0].path, '/api/events?q=jazz&maxPriceCents=500000&onlyAvailable=true&sort=price');
+    assert.equal(calls[0].options.headers.Authorization, undefined);
+  });
+
+  test('protected calls send the bearer token; without a login they fail before any request', async () => {
+    realApi.useFetch(reply(200, { bookings: [] }));
+    await assert.rejects(() => realApi.listMyBookings(), (e) => e.code === 'UNAUTHENTICATED');
+    assert.equal(calls.length, 0);
+    session.saveSession({ token: 'abc.def.ghi', user: { id: 'u', name: 'A', role: 'attendee' } });
+    await realApi.listMyBookings();
+    assert.equal(calls[0].options.headers.Authorization, 'Bearer abc.def.ghi');
+  });
+
+  test('ids are encoded in URLs, and bodies are JSON', async () => {
+    session.saveSession({ token: 't', user: { id: 'u', name: 'A', role: 'attendee' } });
+    realApi.useFetch(reply(200, {}));
+    await realApi.pay({ reference: 'A/B?', mockCard: 'declined' });
+    assert.equal(calls[0].path, '/api/bookings/A%2FB%3F/pay');
+    assert.equal(calls[0].options.body, '{"mockCard":"declined"}');
+    assert.equal(calls[0].options.headers['Content-Type'], 'application/json');
+  });
+
+  test('login and signup save the session; the password is never stored', async () => {
+    realApi.useFetch(reply(200, { token: 'tok', user: { id: 'u1', name: 'Ada', email: 'a@x.com', role: 'attendee' } }));
+    const user = await realApi.login({ email: 'a@x.com', password: 'password123' });
+    assert.equal(user.name, 'Ada');
+    assert.equal(session.getSession().token, 'tok');
+    assert.ok(!JSON.stringify(session.getSession()).includes('password123'));
+    realApi.logout();
+    assert.equal(session.getSession(), null);
+  });
+
+  test('server errors become ApiError with the same code and message', async () => {
+    realApi.useFetch(reply(409, { error: { code: 'SOLD_OUT', message: 'Only 1 ticket(s) left' } }));
+    await assert.rejects(() => realApi.listEvents(), (e) => e instanceof realApi.ApiError && e.code === 'SOLD_OUT' && e.status === 409 && e.message === 'Only 1 ticket(s) left');
+  });
+
+  test('a wrong password does NOT clear a session, but a rejected token does', async () => {
+    session.saveSession({ token: 'old', user: { id: 'u', name: 'A', role: 'attendee' } });
+    realApi.useFetch(reply(401, { error: { code: 'INVALID_CREDENTIALS', message: 'Email or password is incorrect' } }));
+    await assert.rejects(() => realApi.login({ email: 'a@x.com', password: 'wrong' }));
+    assert.ok(session.getSession());
+    realApi.useFetch(reply(401, { error: { code: 'UNAUTHENTICATED', message: 'Your session is not valid.' } }));
+    await assert.rejects(() => realApi.listMyBookings());
+    assert.equal(session.getSession(), null);
+  });
+
+  test('a network failure and a non-JSON reply are friendly ApiErrors', async () => {
+    realApi.useFetch(async () => { throw new TypeError('fetch failed'); });
+    await assert.rejects(() => realApi.listEvents(), (e) => e.code === 'NETWORK' && /reach the server/.test(e.message));
+    realApi.useFetch(async () => ({ ok: false, status: 502, json: async () => { throw new Error('not json'); } }));
+    await assert.rejects(() => realApi.listEvents(), (e) => e.status === 502 && e.code === 'UNKNOWN');
+  });
+});
+
+test('RULE: the token is only ever put in the Authorization header, never in a URL', () => {
+  for (const file of filesUnder(path.join(publicDir, 'js')).filter((f) => f.endsWith('.js'))) {
+    const code = withoutComments(readFileSync(file, 'utf8'));
+    assert.ok(!/[?&]token=/.test(code), `${path.relative(publicDir, file)} must not put the token in a URL`);
+    assert.ok(!/console\.log\(.*(token|password)/i.test(code), `${path.relative(publicDir, file)} must not log secrets`);
+  }
+});
+
+test('RULE: event.currentTarget is only saved into a variable (it is null after an await)', () => {
+  for (const file of filesUnder(path.join(publicDir, 'js')).filter((f) => f.endsWith('.js'))) {
+    const uses = withoutComments(readFileSync(file, 'utf8')).match(/.*currentTarget.*/g) ?? [];
+    for (const line of uses) {
+      assert.match(line, /const \w+ = e\.currentTarget;/, `${path.relative(publicDir, file)}: "${line.trim()}" must be saved before any await`);
+    }
   }
 });

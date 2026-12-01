@@ -9,6 +9,7 @@ import { createMemoryRepository } from '../repositories/memory.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { createEventService } from '../services/eventService.js';
 import { createBookingService } from '../services/bookingService.js';
+import { createWaitlistService } from '../services/waitlistService.js';
 import { createAuthService } from '../services/authService.js';
 import { createGuards } from './guards.js';
 
@@ -27,6 +28,8 @@ const STATUS_BY_CODE = {
   INVALID_STATE: 409,
   INVALID_TRANSITION: 409,
   ALREADY_CANCELLED: 409,
+  ALREADY_ON_WAITLIST: 409,
+  REFUND_FAILED: 502,
 };
 
 const MIME_TYPES = {
@@ -117,10 +120,24 @@ export function createApp({
 function buildRouter({ repo, gateway, tokenSecret, now }) {
   if (typeof tokenSecret !== 'string') throw new Error('createApp needs a tokenSecret');
   const authService = createAuthService({ repo, tokenSecret, now });
+
+  // The booking and waitlist services need each other: the waitlist asks the booking service to
+  // release overdue holds, and the booking service tells the waitlist whenever seats go back on sale.
+  // `bookingService` is assigned just below, before any request can arrive.
+  let bookingService;
+  const waitlistService = createWaitlistService({ repo, now, expireOverdue: () => bookingService.expireOverdue() });
+  bookingService = createBookingService({
+    repo,
+    gateway,
+    now,
+    onSeatsReleased: (tierId) => waitlistService.promote(tierId),
+  });
+
   const router = createRouter();
   registerRoutes(router, {
     eventService: createEventService({ repo }),
-    bookingService: createBookingService({ repo, gateway }),
+    bookingService,
+    waitlistService, // the waitlist routes are added to routes.js in the next step
     authService,
     guards: createGuards({ authService }),
   });

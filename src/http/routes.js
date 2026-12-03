@@ -9,8 +9,9 @@ function asObject(
   if (
     body ===
     undefined
-  )
+  ) {
     return {};
+  }
 
   if (
     body ===
@@ -110,11 +111,12 @@ export function registerRoutes(
   router,
   services,
 ) {
+  // Public health check.
+  // This route must also work when services are not supplied.
   router.add(
     "GET",
     "/health",
-    () => ({
-      status: 200,
+    async () => ({
       body: {
         status:
           "ok",
@@ -125,8 +127,9 @@ export function registerRoutes(
   // Some older tests register only the health route.
   if (
     !services
-  )
+  ) {
     return;
+  }
 
   const {
     eventService,
@@ -187,14 +190,30 @@ export function registerRoutes(
     "/api/auth/signup",
     async ({
       body,
-    }) => ({
-      status: 201,
-      body: await authService.signup(
+    }) => {
+      const data =
         asObject(
           body,
+        );
+
+      // Staff accounts must be created by an administrator.
+      if (
+        data.role ===
+        "staff"
+      ) {
+        throw new DomainError(
+          "FORBIDDEN",
+          "Staff accounts must be created by an administrator",
+        );
+      }
+
+      return {
+        status: 201,
+        body: await authService.signup(
+          data,
         ),
-      ),
-    }),
+      };
+    },
   );
 
   router.add(

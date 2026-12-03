@@ -1,32 +1,109 @@
-import { DomainError } from '../domain/errors.js';
+import { DomainError } from "../domain/errors.js";
 
-// Route handlers only translate HTTP <-> service calls, and run the guards.
-// Business rules live in src/domain and src/services.
+// Route handlers translate HTTP requests into service calls.
+// Business rules remain inside the domain and service layers.
 
-// A body must be a JSON object (not an array, string or number).
-// A missing body counts as {} so the service can report what is missing.
-function asObject(body) {
-  if (body === undefined) return {};
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
-    throw new DomainError('VALIDATION', 'Request body must be a JSON object');
+function asObject(
+  body,
+) {
+  if (
+    body ===
+    undefined
+  )
+    return {};
+
+  if (
+    body ===
+      null ||
+    typeof body !==
+      "object" ||
+    Array.isArray(
+      body,
+    )
+  ) {
+    throw new DomainError(
+      "VALIDATION",
+      "Request body must be a JSON object",
+    );
   }
+
   return body;
 }
 
-// Turn ?q=&city=&from=&to=&maxPriceCents=&onlyAvailable=&sort= into search criteria.
-// Query values are always text, so numbers and booleans are converted here.
-function criteriaFromQuery(query) {
-  const criteria = {};
-  for (const key of ['q', 'city', 'from', 'to']) {
-    if (query.has(key)) criteria[key] = query.get(key);
+function criteriaFromQuery(
+  query,
+) {
+  const criteria =
+    {};
+
+  for (const key of [
+    "q",
+    "city",
+    "from",
+    "to",
+  ]) {
+    if (
+      query.has(
+        key,
+      )
+    ) {
+      criteria[
+        key
+      ] =
+        query.get(
+          key,
+        );
+    }
   }
-  if (query.has('maxPriceCents')) criteria.maxPriceCents = Number(query.get('maxPriceCents')); // "12.5" or "abc" fail validation later
-  if (query.has('onlyAvailable')) {
-    const v = query.get('onlyAvailable');
-    if (v !== 'true' && v !== 'false') throw new DomainError('VALIDATION', 'onlyAvailable must be true or false');
-    criteria.onlyAvailable = v === 'true';
+
+  if (
+    query.has(
+      "maxPriceCents",
+    )
+  ) {
+    criteria.maxPriceCents =
+      Number(
+        query.get(
+          "maxPriceCents",
+        ),
+      );
   }
-  return { criteria, sortBy: query.get('sort') ?? 'date' };
+
+  if (
+    query.has(
+      "onlyAvailable",
+    )
+  ) {
+    const value =
+      query.get(
+        "onlyAvailable",
+      );
+
+    if (
+      value !==
+        "true" &&
+      value !==
+        "false"
+    ) {
+      throw new DomainError(
+        "VALIDATION",
+        "onlyAvailable must be true or false",
+      );
+    }
+
+    criteria.onlyAvailable =
+      value ===
+      "true";
+  }
+
+  return {
+    criteria,
+    sortBy:
+      query.get(
+        "sort",
+      ) ??
+      "date",
+  };
 }
 
 export function registerRoutes(
@@ -44,19 +121,23 @@ export function registerRoutes(
       },
     }),
   );
+
+  // Some older tests register only the health route.
   if (
     !services
   )
-    return; // Build 3 tests register only /health
+    return;
 
   const {
     eventService,
     bookingService,
     waitlistService,
     authService,
+    ticketService,
     guards,
   } =
     services;
+
   const {
     requireUser,
     optionalUser,
@@ -64,7 +145,8 @@ export function registerRoutes(
   } =
     guards;
 
-  // The two common checks, in one place so no route can forget one:
+  // ----- common role guards -----
+
   const organizerOnly =
     async (
       req,
@@ -75,6 +157,7 @@ export function registerRoutes(
         ),
         "organizer",
       );
+
   const attendeeOnly =
     async (
       req,
@@ -86,7 +169,19 @@ export function registerRoutes(
         "attendee",
       );
 
+  const staffOnly =
+    async (
+      req,
+    ) =>
+      requireRole(
+        await requireUser(
+          req,
+        ),
+        "staff",
+      );
+
   // ----- accounts -----
+
   router.add(
     "POST",
     "/api/auth/signup",
@@ -101,6 +196,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "POST",
     "/api/auth/login",
@@ -114,6 +210,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "GET",
     "/api/auth/me",
@@ -128,7 +225,8 @@ export function registerRoutes(
     }),
   );
 
-  // ----- events (organizers) -----
+  // ----- events: organizers -----
+
   router.add(
     "POST",
     "/api/events",
@@ -150,6 +248,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "POST",
     "/api/events/:id/tiers",
@@ -173,6 +272,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "POST",
     "/api/events/:id/publish",
@@ -191,6 +291,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "POST",
     "/api/events/:id/unpublish",
@@ -209,6 +310,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "GET",
     "/api/my/events",
@@ -229,7 +331,8 @@ export function registerRoutes(
     }),
   );
 
-  // ----- events (public) -----
+  // ----- events: public -----
+
   router.add(
     "GET",
     "/api/events",
@@ -243,6 +346,7 @@ export function registerRoutes(
         criteriaFromQuery(
           query,
         );
+
       return {
         body: {
           events:
@@ -254,6 +358,7 @@ export function registerRoutes(
       };
     },
   );
+
   router.add(
     "GET",
     "/api/events/:id",
@@ -261,7 +366,6 @@ export function registerRoutes(
       req,
       params,
     }) => ({
-      // Reading is public, but a draft is shown only to its organizer.
       body: await eventService.getEvent(
         params.id,
         (
@@ -274,7 +378,8 @@ export function registerRoutes(
     }),
   );
 
-  // ----- bookings (attendees, and only their OWN) -----
+  // ----- bookings: attendees and their own bookings -----
+
   router.add(
     "GET",
     "/api/bookings",
@@ -294,6 +399,7 @@ export function registerRoutes(
       },
     }),
   );
+
   router.add(
     "POST",
     "/api/bookings",
@@ -315,6 +421,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "POST",
     "/api/bookings/:reference/pay",
@@ -337,6 +444,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "POST",
     "/api/bookings/:reference/cancel",
@@ -355,6 +463,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "GET",
     "/api/bookings/:reference",
@@ -374,7 +483,58 @@ export function registerRoutes(
     }),
   );
 
-  // ----- waitlist (attendees, and only their OWN entries) -----
+  // ----- QR tickets: attendees and their own tickets -----
+
+  router.add(
+    "GET",
+    "/api/bookings/:reference/tickets",
+    async ({
+      req,
+      params,
+    }) => ({
+      body: {
+        tickets:
+          await ticketService.getTickets(
+            (
+              await attendeeOnly(
+                req,
+              )
+            )
+              .id,
+            params.reference,
+          ),
+      },
+    }),
+  );
+
+  // ----- staff ticket check-in -----
+
+  router.add(
+    "POST",
+    "/api/staff/check-in",
+    async ({
+      req,
+      body,
+    }) => {
+      await staffOnly(
+        req,
+      );
+
+      const data =
+        asObject(
+          body,
+        );
+
+      return {
+        body: await ticketService.checkIn(
+          data.token,
+        ),
+      };
+    },
+  );
+
+  // ----- waitlist: attendees and their own entries -----
+
   router.add(
     "POST",
     "/api/waitlist",
@@ -396,6 +556,7 @@ export function registerRoutes(
       ),
     }),
   );
+
   router.add(
     "GET",
     "/api/waitlist",
@@ -415,6 +576,7 @@ export function registerRoutes(
       },
     }),
   );
+
   router.add(
     "POST",
     "/api/waitlist/:id/leave",

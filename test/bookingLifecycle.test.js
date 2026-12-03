@@ -14,12 +14,12 @@ const DAY =
   24 *
   60 *
   MIN;
+
 const EVENT_START =
   "2026-12-20T17:00:00.000Z";
 const BOOKED_AT =
-  "2026-12-01T09:00:00.000Z"; // 19 days before the event
+  "2026-12-01T09:00:00.000Z";
 
-// The same checks run against BOTH repositories.
 const repositories =
   [
     [
@@ -43,6 +43,7 @@ async function setup(
 ) {
   const repo =
     makeRepo();
+
   await repo.insertEvent(
     {
       id: "e1",
@@ -61,6 +62,7 @@ async function setup(
         BOOKED_AT,
     },
   );
+
   await repo.insertTier(
     {
       id: "t1",
@@ -83,7 +85,7 @@ async function setup(
     [];
   const refunds =
     [];
-  // A plain object: tests can swap charge/refund later and the service sees the change.
+
   const gateway =
     {
       charge:
@@ -109,6 +111,7 @@ async function setup(
           );
         },
     };
+
   const service =
     createBookingService(
       {
@@ -120,6 +123,7 @@ async function setup(
             .getTime(),
       },
     );
+
   return {
     repo,
     clock,
@@ -147,6 +151,7 @@ const book =
         quantity,
       },
     );
+
 const sold =
   async (
     ctx,
@@ -171,6 +176,7 @@ for (const [
       await book(
         ctx,
       );
+
     assert.equal(
       b.status,
       "pending",
@@ -190,6 +196,7 @@ for (const [
       await setup(
         make,
       );
+
     await book(
       ctx,
       "u1",
@@ -204,7 +211,7 @@ for (const [
     await ctx.service.pay(
       "u2",
       other.reference,
-    ); // u2 paid, so u2 keeps its seat
+    );
 
     ctx.clock.advance(
       15 *
@@ -236,7 +243,6 @@ for (const [
       1,
     );
 
-    // Running it again must not release the same seats a second time.
     assert.equal(
       await ctx.service.expireOverdue(),
       0,
@@ -254,11 +260,13 @@ for (const [
       await setup(
         make,
       );
+
     await book(
       ctx,
       "u1",
       10,
-    ); // the whole tier
+    );
+
     await assert.rejects(
       book(
         ctx,
@@ -269,6 +277,7 @@ for (const [
         code: "SOLD_OUT",
       },
     );
+
     ctx.clock.advance(
       15 *
         MIN,
@@ -279,6 +288,7 @@ for (const [
         "u2",
         1,
       );
+
     assert.equal(
       second.status,
       "pending",
@@ -302,10 +312,12 @@ for (const [
         "u1",
         2,
       );
+
     ctx.clock.advance(
       15 *
         MIN,
     );
+
     await assert.rejects(
       ctx.service.pay(
         "u1",
@@ -315,6 +327,7 @@ for (const [
         code: "INVALID_STATE",
       },
     );
+
     assert.equal(
       (
         await ctx.repo.getBookingByReference(
@@ -324,6 +337,7 @@ for (const [
         .status,
       "cancelled",
     );
+
     assert.equal(
       await sold(
         ctx,
@@ -336,6 +350,7 @@ for (const [
         .length,
       0,
     );
+
     await assert.rejects(
       ctx.service.pay(
         "u1",
@@ -345,11 +360,74 @@ for (const [
         code: "INVALID_TRANSITION",
       },
     );
+
     assert.equal(
       await sold(
         ctx,
       ),
       0,
+    );
+  });
+
+  // BUILD 9: A successful payment creates one ticket per purchased seat.
+  test(`${name}: paying for 3 tickets creates exactly 3 individual tickets`, async () => {
+    const ctx =
+      await setup(
+        make,
+      );
+    const b =
+      await book(
+        ctx,
+        "u1",
+        3,
+      );
+
+    await ctx.service.pay(
+      "u1",
+      b.reference,
+    );
+
+    const tickets =
+      await ctx.repo.listTicketsByBooking(
+        b.reference,
+      );
+
+    assert.equal(
+      tickets.length,
+      3,
+    );
+
+    assert.ok(
+      tickets.every(
+        (
+          ticket,
+        ) =>
+          ticket.bookingReference ===
+          b.reference,
+      ),
+    );
+
+    assert.ok(
+      tickets.every(
+        (
+          ticket,
+        ) =>
+          ticket.status ===
+          "valid",
+      ),
+    );
+
+    assert.equal(
+      new Set(
+        tickets.map(
+          (
+            ticket,
+          ) =>
+            ticket.id,
+        ),
+      )
+        .size,
+      3,
     );
   });
 
@@ -362,6 +440,7 @@ for (const [
       await book(
         ctx,
       );
+
     await ctx.service.pay(
       "u1",
       b.reference,
@@ -369,10 +448,12 @@ for (const [
     ctx.clock.advance(
       DAY,
     );
+
     assert.equal(
       await ctx.service.expireOverdue(),
       0,
     );
+
     assert.equal(
       (
         await ctx.service.getBooking(
@@ -383,6 +464,7 @@ for (const [
         .status,
       "paid",
     );
+
     assert.equal(
       await sold(
         ctx,
@@ -401,7 +483,7 @@ for (const [
         ctx,
         "u1",
         2,
-      ); // 10000 cents
+      );
     const paid =
       await ctx.service.pay(
         "u1",
@@ -412,6 +494,7 @@ for (const [
         "u1",
         b.reference,
       );
+
     assert.equal(
       done.status,
       "refunded",
@@ -424,6 +507,7 @@ for (const [
       done.refundId,
       /^re_/,
     );
+
     assert.equal(
       ctx
         .refunds
@@ -460,7 +544,8 @@ for (const [
         ctx,
         "u1",
         1,
-      ); // 5000 cents
+      );
+
     await ctx.service.pay(
       "u1",
       b.reference,
@@ -468,11 +553,13 @@ for (const [
     ctx.clock.set(
       "2026-12-17T12:00:00.000Z",
     );
+
     const done =
       await ctx.service.cancel(
         "u1",
         b.reference,
       );
+
     assert.equal(
       done.status,
       "refunded",
@@ -500,6 +587,7 @@ for (const [
         "u1",
         1,
       );
+
     await ctx.service.pay(
       "u1",
       b.reference,
@@ -507,11 +595,13 @@ for (const [
     ctx.clock.set(
       "2026-12-19T12:00:00.000Z",
     );
+
     const done =
       await ctx.service.cancel(
         "u1",
         b.reference,
       );
+
     assert.equal(
       done.status,
       "cancelled",
@@ -546,10 +636,12 @@ for (const [
         "u1",
         2,
       );
+
     await ctx.service.pay(
       "u1",
       b.reference,
     );
+
     const other =
       await book(
         ctx,
@@ -559,7 +651,8 @@ for (const [
     await ctx.service.pay(
       "u2",
       other.reference,
-    ); // sold is now 3
+    );
+
     const results =
       await Promise.allSettled(
         [
@@ -573,6 +666,7 @@ for (const [
           ),
         ],
       );
+
     assert.equal(
       results.filter(
         (
@@ -584,6 +678,7 @@ for (const [
         .length,
       1,
     );
+
     assert.equal(
       ctx
         .refunds
@@ -595,7 +690,7 @@ for (const [
         ctx,
       ),
       1,
-    ); // 3 - 2. Releasing twice would give 0 or less.
+    );
   });
 
   test(`${name}: if the provider cannot send the refund, the booking and seats stay as they were and a retry works`, async () => {
@@ -609,10 +704,12 @@ for (const [
         "u1",
         1,
       );
+
     await ctx.service.pay(
       "u1",
       b.reference,
     );
+
     ctx.gateway.refund =
       async () => ({
         ok: false,
@@ -629,10 +726,12 @@ for (const [
         code: "REFUND_FAILED",
       },
     );
+
     const after =
       await ctx.repo.getBookingByReference(
         b.reference,
       );
+
     assert.equal(
       after.status,
       "paid",
@@ -655,12 +754,14 @@ for (const [
       ) =>
         ctx.real.refund(
           args,
-        ); // the provider is back
+        );
+
     const done =
       await ctx.service.cancel(
         "u1",
         b.reference,
       );
+
     assert.equal(
       done.status,
       "refunded",
@@ -684,13 +785,15 @@ for (const [
         "u1",
         1,
       );
+
     await ctx.service.pay(
       "u1",
       b.reference,
     );
     ctx.clock.set(
       EVENT_START,
-    ); // exactly the start time
+    );
+
     await assert.rejects(
       ctx.service.cancel(
         "u1",
@@ -700,6 +803,7 @@ for (const [
         code: "INVALID_STATE",
       },
     );
+
     assert.equal(
       (
         await ctx.repo.getBookingByReference(
@@ -709,6 +813,7 @@ for (const [
         .status,
       "paid",
     );
+
     assert.equal(
       await sold(
         ctx,
@@ -727,11 +832,12 @@ for (const [
         ctx,
         "u1",
         2,
-      ); // 10000 cents
+      );
     const realCharge =
       ctx
         .gateway
         .charge;
+
     ctx.gateway.charge =
       async (
         args,
@@ -739,12 +845,13 @@ for (const [
         ctx.clock.advance(
           20 *
             MIN,
-        ); // the card is so slow that the hold runs out
-        await ctx.service.expireOverdue(); // and the system releases the booking meanwhile
+        );
+        await ctx.service.expireOverdue();
         return realCharge(
           args,
         );
       };
+
     await assert.rejects(
       ctx.service.pay(
         "u1",
@@ -754,6 +861,7 @@ for (const [
         code: "INVALID_STATE",
       },
     );
+
     assert.equal(
       ctx
         .refunds
@@ -766,6 +874,7 @@ for (const [
         .amountCents,
       10000,
     );
+
     assert.equal(
       (
         await ctx.repo.getBookingByReference(
@@ -775,6 +884,7 @@ for (const [
         .status,
       "cancelled",
     );
+
     assert.equal(
       await sold(
         ctx,
@@ -794,6 +904,7 @@ for (const [
         "u1",
         1,
       );
+
     const results =
       await Promise.allSettled(
         [
@@ -807,6 +918,7 @@ for (const [
           ),
         ],
       );
+
     assert.equal(
       results.filter(
         (
@@ -818,25 +930,40 @@ for (const [
         .length,
       1,
     );
+
     assert.equal(
       ctx
         .refunds
         .length,
       1,
     );
+
     const final =
       await ctx.repo.getBookingByReference(
         b.reference,
       );
+
     assert.equal(
       final.status,
       "paid",
     );
+
     assert.notEqual(
       ctx
         .refunds[0]
         .chargeId,
       final.chargeId,
-    ); // the loser's charge was returned, not the winner's
+    );
+
+    // BUILD 9: The losing payment must not create duplicate tickets.
+    const tickets =
+      await ctx.repo.listTicketsByBooking(
+        b.reference,
+      );
+
+    assert.equal(
+      tickets.length,
+      1,
+    );
   });
 }

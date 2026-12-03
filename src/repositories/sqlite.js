@@ -16,8 +16,22 @@ const bookingFromRow = (r) => {
     id: r.id, reference: r.reference, userId: r.user_id, eventId: r.event_id, tierId: r.tier_id,
     quantity: r.quantity, totalCents: r.total_cents, status: r.status, createdAt: r.created_at,
   };
+  // Optional fields appear only when they have a value (same as memory.js).
   if (r.charge_id !== null) booking.chargeId = r.charge_id;
+  if (r.expires_at !== null) booking.expiresAt = r.expires_at;
+  if (r.refund_cents !== null) booking.refundCents = r.refund_cents;
+  if (r.refund_id !== null) booking.refundId = r.refund_id;
   return booking;
+};
+const waitlistFromRow = (r) => {
+  if (!r) return undefined;
+  const entry = {
+    id: r.id, eventId: r.event_id, tierId: r.tier_id, userId: r.user_id,
+    quantity: r.quantity, status: r.status, joinedAt: r.joined_at,
+  };
+  if (r.booking_reference !== null) entry.bookingReference = r.booking_reference;
+  if (r.offer_expires_at !== null) entry.offerExpiresAt = r.offer_expires_at;
+  return entry;
 };
 
 import { DomainError } from '../domain/errors.js';
@@ -47,10 +61,18 @@ export function createSqliteRepository(db) {
     reserveSeats: db.prepare('UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity'),
     releaseSeats: db.prepare('UPDATE ticket_tiers SET sold = sold - ? WHERE id = ? AND sold - ? >= 0'),
 
-    insertBooking: db.prepare('INSERT INTO bookings (id, reference, user_id, event_id, tier_id, quantity, total_cents, status, charge_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    insertBooking: db.prepare('INSERT INTO bookings (id, reference, user_id, event_id, tier_id, quantity, total_cents, status, charge_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     getBookingByReference: db.prepare('SELECT * FROM bookings WHERE reference = ?'),
     updateBooking: db.prepare('UPDATE bookings SET status = ?, charge_id = ? WHERE id = ?'),
-    transitionBooking: db.prepare('UPDATE bookings SET status = ?, charge_id = COALESCE(?, charge_id) WHERE reference = ? AND status = ?'),
+    transitionBooking: db.prepare('UPDATE bookings SET status = ?, charge_id = COALESCE(?, charge_id), refund_cents = COALESCE(?, refund_cents), refund_id = COALESCE(?, refund_id) WHERE reference = ? AND status = ?'),
+    // Unpaid bookings whose time is up. ISO dates in UTC sort correctly as plain text.
+    listExpiredPending: db.prepare("SELECT * FROM bookings WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at, rowid"),
+
+    insertWaitlistEntry: db.prepare('INSERT INTO waitlist_entries (id, event_id, tier_id, user_id, quantity, status, joined_at, booking_reference, offer_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    getWaitlistEntry: db.prepare('SELECT * FROM waitlist_entries WHERE id = ?'),
+    listWaitlistByTier: db.prepare('SELECT * FROM waitlist_entries WHERE tier_id = ? ORDER BY rowid'),
+    listWaitlistByUser: db.prepare('SELECT * FROM waitlist_entries WHERE user_id = ? ORDER BY rowid DESC'),
+    transitionWaitlist: db.prepare('UPDATE waitlist_entries SET status = ?, booking_reference = COALESCE(?, booking_reference), offer_expires_at = COALESCE(?, offer_expires_at) WHERE id = ? AND status = ?'),
   };
 
   const missing = (what, id) => new Error(`Cannot update missing ${what} ${id}`);
@@ -104,7 +126,7 @@ export function createSqliteRepository(db) {
 
     // ----- bookings -----
     async insertBooking(b) {
-      sql.insertBooking.run(b.id, b.reference, b.userId, b.eventId, b.tierId, b.quantity, b.totalCents, b.status, b.chargeId ?? null, b.createdAt);
+      sql.insertBooking.run(b.id, b.reference, b.userId, b.eventId, b.tierId, b.quantity, b.totalCents, b.status, b.chargeId ?? null, b.createdAt, b.expiresAt ?? null);
       return bookingFromRow(sql.getBookingByReference.get(b.reference));
     },
     async getBookingByReference(reference) { return bookingFromRow(sql.getBookingByReference.get(reference)); },
@@ -115,8 +137,36 @@ export function createSqliteRepository(db) {
     },
     // Move a booking from one status to another ONLY IF it still has the status we expect.
     // true = we made the move, false = someone else changed it first.
-    async transitionBooking(reference, from, to, { chargeId = null } = {}) {
-      return sql.transitionBooking.run(to, chargeId, reference, from).changes === 1;
+    // Optional details (charge or refund) are saved in the same single step.
+    async transitionBooking(reference, from, to, { chargeId = null, refundCents = null, refundId = null } = {}) {
+      return sql.transitionBooking.run(to, chargeId, refundCents, refundId, reference, from).changes === 1;
+    },
+    // Unpaid bookings whose expiry time is at or before `nowIso`, oldest first.
+    async listExpiredPending(nowIso) {
+      return sql.listExpiredPending.all(nowIso).map(bookingFromRow);
+    },
+
+    // ----- waitlist -----
+    async insertWaitlistEntry(w) {
+      try {
+        sql.insertWaitlistEntry.run(w.id, w.eventId, w.tierId, w.userId, w.quantity, w.status, w.joinedAt, w.bookingReference ?? null, w.offerExpiresAt ?? null);
+      } catch (err) {
+        // The partial UNIQUE index is the real guard: two joins at the same moment cannot both win.
+        if (/UNIQUE constraint failed: waitlist_entries\.tier_id, waitlist_entries\.user_id/.test(err.message)) {
+          throw new DomainError('ALREADY_ON_WAITLIST', 'You are already on the waitlist for this ticket type');
+        }
+        throw err;
+      }
+      return waitlistFromRow(sql.getWaitlistEntry.get(w.id));
+    },
+    async getWaitlistEntry(id) { return waitlistFromRow(sql.getWaitlistEntry.get(id)); },
+    // Everyone who ever joined this tier, in the order they joined.
+    async listWaitlistByTier(tierId) { return sql.listWaitlistByTier.all(tierId).map(waitlistFromRow); },
+    // One person's entries, newest first.
+    async listWaitlistByUser(userId) { return sql.listWaitlistByUser.all(userId).map(waitlistFromRow); },
+    // Same contract as transitionBooking: true = we made the move, false = someone else got there first.
+    async transitionWaitlist(id, from, to, { bookingReference = null, offerExpiresAt = null } = {}) {
+      return sql.transitionWaitlist.run(to, bookingReference, offerExpiresAt, id, from).changes === 1;
     },
 
     close() { db.close(); },

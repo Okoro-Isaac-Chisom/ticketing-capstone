@@ -13,6 +13,7 @@ export function createMemoryRepository() {
   const byReference = new Map();  // reference -> booking id (O(1) lookup)
   const users = new Map();        // id        -> user (with passwordHash)
   const userByEmail = new Map();  // email     -> user id
+  const waitlist = new Map();     // id        -> waitlist entry (a Map keeps the order people joined)
 
   const copy = (value) => (value === undefined ? undefined : structuredClone(value));
   // Updating something that does not exist is a bug in OUR code, not bad user input.
@@ -71,13 +72,47 @@ export function createMemoryRepository() {
     },
     async getBookingByReference(reference) { return copy(bookings.get(byReference.get(reference))); },
     // Change the status only if it is still `from` (same contract as the SQLite repository).
-    async transitionBooking(reference, from, to, { chargeId = null } = {}) {
+    // Optional details (charge or refund) are saved in the same step.
+    async transitionBooking(reference, from, to, { chargeId = null, refundCents = null, refundId = null } = {}) {
       const booking = bookings.get(byReference.get(reference));
       if (!booking || booking.status !== from) return false;
       booking.status = to;
       if (chargeId !== null) booking.chargeId = chargeId;
+      if (refundCents !== null) booking.refundCents = refundCents;
+      if (refundId !== null) booking.refundId = refundId;
       return true;
     },
+    // Unpaid bookings whose expiry time is at or before `nowIso`, oldest first.
+    async listExpiredPending(nowIso) {
+      return [...bookings.values()]
+        .filter((b) => b.status === 'pending' && b.expiresAt && b.expiresAt <= nowIso)
+        .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+        .map(copy);
+    },
     async updateBooking(booking) { mustExist(bookings, booking, 'booking'); bookings.set(booking.id, copy(booking)); return copy(booking); },
+
+    // ----- waitlist -----
+    async insertWaitlistEntry(entry) {
+      // Same guard as the SQLite partial unique index: one ACTIVE entry per person and tier.
+      const active = [...waitlist.values()].some((w) => w.tierId === entry.tierId && w.userId === entry.userId
+        && (w.status === 'waiting' || w.status === 'offered'));
+      if (active) throw new DomainError('ALREADY_ON_WAITLIST', 'You are already on the waitlist for this ticket type');
+      waitlist.set(entry.id, copy(entry));
+      return copy(entry);
+    },
+    async getWaitlistEntry(id) { return copy(waitlist.get(id)); },
+    // Everyone who ever joined this tier, in the order they joined.
+    async listWaitlistByTier(tierId) { return [...waitlist.values()].filter((w) => w.tierId === tierId).map(copy); },
+    // One person's entries, newest first.
+    async listWaitlistByUser(userId) { return [...waitlist.values()].filter((w) => w.userId === userId).reverse().map(copy); },
+    // Same contract as transitionBooking: true = we made the move, false = someone else got there first.
+    async transitionWaitlist(id, from, to, { bookingReference = null, offerExpiresAt = null } = {}) {
+      const entry = waitlist.get(id);
+      if (!entry || entry.status !== from) return false;
+      entry.status = to;
+      if (bookingReference !== null) entry.bookingReference = bookingReference;
+      if (offerExpiresAt !== null) entry.offerExpiresAt = offerExpiresAt;
+      return true;
+    },
   };
 }

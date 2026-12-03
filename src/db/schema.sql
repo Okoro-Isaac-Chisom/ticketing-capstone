@@ -44,8 +44,31 @@ CREATE TABLE IF NOT EXISTS bookings (
   total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
   status      TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled', 'refunded', 'checked_in')),
   charge_id   TEXT,
-  created_at  TEXT NOT NULL
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT,                                         -- an unpaid booking stops holding seats at this time
+  refund_cents INTEGER CHECK (refund_cents IS NULL OR refund_cents >= 0), -- money returned, whole cents
+  refund_id   TEXT                                          -- the payment provider's id for the refund
+);
+
+-- Build 8: people waiting for seats in a sold-out tier, in the order they joined (rowid order).
+-- 'offered' means seats are being held for them in a pending booking (booking_reference),
+-- and the offer runs out at offer_expires_at.
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id                TEXT PRIMARY KEY,
+  event_id          TEXT NOT NULL REFERENCES events (id),
+  tier_id           TEXT NOT NULL REFERENCES ticket_tiers (id),
+  user_id           TEXT NOT NULL,
+  quantity          INTEGER NOT NULL CHECK (quantity >= 1),
+  status            TEXT NOT NULL CHECK (status IN ('waiting', 'offered', 'claimed', 'expired', 'left')),
+  joined_at         TEXT NOT NULL,
+  booking_reference TEXT,
+  offer_expires_at  TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tiers_event ON ticket_tiers (event_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings (user_id);
+CREATE INDEX IF NOT EXISTS idx_waitlist_tier ON waitlist_entries (tier_id, status);
+CREATE INDEX IF NOT EXISTS idx_waitlist_user ON waitlist_entries (user_id);
+-- The database itself refuses a second active entry for the same person and tier.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_one_active
+  ON waitlist_entries (tier_id, user_id) WHERE status IN ('waiting', 'offered');

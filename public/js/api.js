@@ -95,6 +95,18 @@ export function listMyBookings() {
   return request('GET', '/api/bookings', { auth: true });
 }
 
+export function getMyTickets(
+  reference,
+) {
+  return request(
+    "GET",
+    `/api/bookings/${encodeURIComponent(reference)}/tickets`,
+    {
+      auth: true,
+    },
+  );
+}
+
 // ---------- events (organizers) ----------
 export function createEvent({ title, city, venue, startsAt }) {
   return request('POST', '/api/events', { auth: true, body: { title, city, venue, startsAt } });

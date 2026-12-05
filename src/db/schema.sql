@@ -72,3 +72,18 @@ CREATE INDEX IF NOT EXISTS idx_waitlist_user ON waitlist_entries (user_id);
 -- The database itself refuses a second active entry for the same person and tier.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_one_active
   ON waitlist_entries (tier_id, user_id) WHERE status IN ('waiting', 'offered');
+
+-- Build 9: one independently checkable ticket for each purchased ticket.
+CREATE TABLE IF NOT EXISTS tickets (
+  id                TEXT PRIMARY KEY,
+  booking_reference TEXT NOT NULL REFERENCES bookings (reference),
+  status            TEXT NOT NULL DEFAULT 'valid'
+                    CHECK (status IN ('valid', 'checked_in')),
+  created_at        TEXT NOT NULL,
+  checked_in_at     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_tickets_booking
+  ON tickets (booking_reference);
+
+  

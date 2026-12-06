@@ -1,166 +1,106 @@
 import { DomainError } from '../domain/errors.js';
-import { newId, newReference } from '../domain/ids.js';
+import { newId } from '../domain/ids.js';
 import { requireText } from '../domain/validation.js';
 import { validateQuantity, seatsLeft } from '../domain/rules.js';
-import { BOOKING_STATES } from '../domain/bookingStateMachine.js';
-import { offerExpiry } from '../domain/waitlistPolicy.js';
+import { createPendingBooking } from './bookingFactory.js';
 
-// The waitlist. When a tier is sold out, people join the line. When seats free up, the
-// person who has waited longest gets an OFFER: their seats are held in a normal pending
-// booking that lasts OFFER_MINUTES. If they pay in time the offer is "claimed"; if the
-// time runs out the booking is cancelled by the normal expiry, the seats are released,
-// and the next person in line is offered them.
-//
-// The repository, the clock and expireOverdue are passed in (the same style as the other services).
-// `expireOverdue` releases unpaid bookings whose time is up; it comes from the booking service.
-export function createWaitlistService({ repo, now = Date.now, expireOverdue = async () => 0 }) {
-  const currentTime = () => new Date(now());
-
+// The waitlist: join, see my places, accept an offer, leave.
+export function createWaitlistService({ repo, clock, seatService, holdSeconds }) {
   async function loadEntry(id) {
     const entry = await repo.getWaitlistEntry(id);
-    if (!entry) throw new DomainError('NOT_FOUND', `Waitlist entry ${id} not found`);
+    if (!entry) throw new DomainError('NOT_FOUND', 'Waitlist entry not found');
     return entry;
   }
-
-  // Bring "offered" entries up to date with what happened to their bookings.
-  // A cancelled booking means the offer ran out (or was declined); a booking that moved on means it was claimed.
-  async function syncOffers(tierId) {
-    for (const entry of await repo.listWaitlistByTier(tierId)) {
-      if (entry.status !== 'offered' || !entry.bookingReference) continue;
-      const booking = await repo.getBookingByReference(entry.bookingReference);
-      if (!booking) continue;
-      if (booking.status === BOOKING_STATES.CANCELLED) {
-        await repo.transitionWaitlist(entry.id, 'offered', 'expired');
-      } else if (booking.status !== BOOKING_STATES.PENDING) {
-        await repo.transitionWaitlist(entry.id, 'offered', 'claimed');
-      }
-    }
-  }
-
-  // Offer freed seats to the people at the front of the line. Returns how many offers were made.
-  // STRICT first come, first served: if the first person wants 3 seats and only 1 is free,
-  // nobody behind them is skipped ahead; the seat waits until enough are free for the first person.
-  async function promote(tierId) {
-    await syncOffers(tierId);
-    let offers = 0;
-    for (;;) {
-      const waiting = (await repo.listWaitlistByTier(tierId)).find((e) => e.status === 'waiting');
-      if (!waiting) break;
-      const tier = await repo.getTier(tierId);
-      const event = tier && await repo.getEvent(tier.eventId);
-      if (!tier || !event || event.status !== 'PUBLISHED') break;
-      if (Date.parse(event.startsAt) <= now()) break; // the event has started: nothing left to offer
-      if (waiting.quantity > seatsLeft(tier)) break;
-
-      // 1. Claim the entry. Only one of two simultaneous promotions can win this move.
-      if (!(await repo.transitionWaitlist(waiting.id, 'waiting', 'offered'))) continue;
-      // 2. Take the seats in one atomic step. If somebody just took them, put the person back in line.
-      if (!(await repo.reserveSeats(tierId, waiting.quantity))) {
-        await repo.transitionWaitlist(waiting.id, 'offered', 'waiting');
-        break;
-      }
-      // 3. Hold them in a pending booking that lasts OFFER_MINUTES.
-      const at = currentTime();
-      const expiresAt = offerExpiry(at);
-      try {
-        let reference = newReference();
-        while (await repo.getBookingByReference(reference)) reference = newReference();
-        const booking = await repo.insertBooking({
-          id: newId(),
-          reference,
-          userId: waiting.userId,
-          eventId: waiting.eventId,
-          tierId,
-          quantity: waiting.quantity,
-          totalCents: tier.priceCents * waiting.quantity, // whole cents, integer math
-          status: BOOKING_STATES.PENDING,
-          createdAt: at.toISOString(),
-          expiresAt,
-        });
-        await repo.transitionWaitlist(waiting.id, 'offered', 'offered', {
-          bookingReference: booking.reference,
-          offerExpiresAt: expiresAt,
-        });
-        offers += 1;
-      } catch (err) {
-        // The booking was not saved: give the seats back and put the person back in line.
-        await repo.releaseSeats(tierId, waiting.quantity);
-        await repo.transitionWaitlist(waiting.id, 'offered', 'waiting');
-        throw err;
-      }
-    }
-    return offers;
-  }
-
-  // Where is this person in the line? 1 = next. Only people who are still "waiting" count.
-  async function positionOf(entry) {
-    if (entry.status !== 'waiting') return null;
-    const line = (await repo.listWaitlistByTier(entry.tierId)).filter((e) => e.status === 'waiting');
-    return line.findIndex((e) => e.id === entry.id) + 1;
-  }
-
-  async function describe(entry) {
-    const position = await positionOf(entry);
-    return position === null ? entry : { ...entry, position };
+  function assertOwner(entry, userId) {
+    if (entry.userId !== userId) throw new DomainError('FORBIDDEN', 'This waitlist place belongs to someone else');
   }
 
   return {
-    promote,
-
-    // Join the line for a tier that cannot give you the quantity you want right now.
-    async join(userId, { eventId, tierId, quantity } = {}) {
-      requireText(eventId, 'eventId');
+    // S11
+    async join(userId, { tierId, quantity = 1 } = {}) {
       requireText(tierId, 'tierId');
       validateQuantity(quantity);
-
-      const event = await repo.getEvent(eventId);
-      if (!event) throw new DomainError('NOT_FOUND', `Event ${eventId} not found`);
-      if (event.status !== 'PUBLISHED') {
-        throw new DomainError('INVALID_STATE', 'You can only join the waitlist of a published event');
-      }
       const tier = await repo.getTier(tierId);
-      if (!tier || tier.eventId !== eventId) throw new DomainError('NOT_FOUND', `Tier ${tierId} not found`);
-      if (Date.parse(event.startsAt) <= now()) {
-        throw new DomainError('INVALID_STATE', 'This event has already started');
-      }
+      if (!tier) throw new DomainError('NOT_FOUND', `Tier ${tierId} not found`);
+      const event = await repo.getEvent(tier.eventId);
+      if (event.status !== 'PUBLISHED') throw new DomainError('INVALID_STATE', 'This event is not open for booking');
 
-      await expireOverdue(); // seats held by unpaid bookings that ran out of time go back first
-      const latest = await repo.getTier(tierId);
-      if (quantity <= seatsLeft(latest)) {
-        throw new DomainError('INVALID_STATE', 'Enough tickets are available right now, so book them directly');
+      // If the seats are there, there is nothing to wait for: just book them.
+      if (seatsLeft(tier) >= quantity) {
+        throw new DomainError('NOT_SOLD_OUT', 'This tier still has seats. Book them instead of joining the waitlist');
       }
-
+      // (a repeat join is refused by the repository, even for two requests at the same moment)
       const entry = await repo.insertWaitlistEntry({
-        id: newId(), eventId, tierId, userId, quantity,
-        status: 'waiting', joinedAt: currentTime().toISOString(),
+        id: newId(), tierId, eventId: tier.eventId, userId, quantity,
+        status: 'waiting', createdAt: new Date(clock.now()).toISOString(),
       });
-      // If seats were freed a moment ago, the new entry may already be able to get them.
-      await promote(tierId);
-      return describe(await repo.getWaitlistEntry(entry.id));
+      const line = await repo.listWaitingEntries(tierId);
+      return { ...entry, position: line.findIndex((e) => e.id === entry.id) + 1 };
     },
 
-    // Leave the line. Only a person who is still waiting can leave; an offer is declined by
-    // cancelling the booking that holds the seats.
-    async leave(userId, id) {
-      const entry = await loadEntry(id);
-      if (entry.userId !== userId) throw new DomainError('FORBIDDEN', 'This waitlist entry belongs to someone else');
-      if (entry.status === 'offered') {
-        throw new DomainError('INVALID_STATE', 'You have an offer: pay for it, or cancel the booking that holds your seats');
+    // My waiting places and offers (with names for display). An offer whose time is up is closed first.
+    async listMine(userId) {
+      let entries = await repo.listWaitlistByUser(userId);
+      for (const entry of entries) {
+        if (entry.status === 'offered' && seatService.isDue(entry)) await seatService.expireOffer(entry);
       }
-      if (entry.status !== 'waiting') throw new DomainError('INVALID_STATE', `This entry is already ${entry.status}`);
-      if (!(await repo.transitionWaitlist(id, 'waiting', 'left'))) {
-        throw new DomainError('INVALID_STATE', 'This entry changed; please try again');
-      }
-      return repo.getWaitlistEntry(id);
+      entries = (await repo.listWaitlistByUser(userId)).filter((e) => ['waiting', 'offered', 'expired'].includes(e.status));
+      return Promise.all(entries.map(async (entry) => {
+        const [event, tier] = await Promise.all([repo.getEvent(entry.eventId), repo.getTier(entry.tierId)]);
+        let position;
+        if (entry.status === 'waiting') {
+          position = (await repo.listWaitingEntries(entry.tierId)).findIndex((e) => e.id === entry.id) + 1;
+        }
+        return { ...entry, eventTitle: event?.title, tierName: tier?.name, priceCents: tier?.priceCents, ...(position ? { position } : {}) };
+      }));
     },
 
-    // A person's OWN entries, newest first, with their place in the line.
-    async listForUser(userId) {
-      await expireOverdue(); // so an offer that ran out is passed on before we show anything
-      const tierIds = new Set((await repo.listWaitlistByUser(userId)).map((e) => e.tierId));
-      for (const tierId of tierIds) await syncOffers(tierId);
-      const entries = await repo.listWaitlistByUser(userId);
-      return Promise.all(entries.map(describe));
+    // S12: accept an offer. The held seats become a PENDING booking that must still be paid.
+    async accept(userId, entryId) {
+      const entry = await loadEntry(entryId);
+      assertOwner(entry, userId);
+
+      // An offer whose time has run out is closed now, and the seats move on.
+      if (entry.status === 'offered' && seatService.isDue(entry)) {
+        await seatService.expireOffer(entry);
+        throw new DomainError('OFFER_EXPIRED', 'This offer has expired and the seats were passed to the next person');
+      }
+      if (entry.status === 'expired') throw new DomainError('OFFER_EXPIRED', 'This offer has expired');
+      if (entry.status !== 'offered') throw new DomainError('INVALID_STATE', `There is no open offer to accept (status: ${entry.status})`);
+
+      // Claim the offer FIRST (only one of "accept" and "expire" can win this move).
+      if (!(await repo.transitionWaitlistEntry(entry.id, 'offered', 'accepted'))) {
+        throw new DomainError('OFFER_EXPIRED', 'This offer is no longer available');
+      }
+      // The held seats become sold seats in one atomic step.
+      if (!(await repo.convertHold(entry.tierId, entry.quantity))) {
+        throw new Error(`Held seats missing for waitlist entry ${entry.id}`); // a bug in OUR code, not bad input
+      }
+      const tier = await repo.getTier(entry.tierId);
+      try {
+        const booking = await createPendingBooking({ repo, clock, holdSeconds, userId, tier, quantity: entry.quantity });
+        await repo.transitionWaitlistEntry(entry.id, 'accepted', 'accepted', { bookingReference: booking.reference });
+        return booking;
+      } catch (err) {
+        // The booking could not be saved: give the seats back and pass them on.
+        await repo.releaseSeats(entry.tierId, entry.quantity);
+        await seatService.offerSeats(entry.tierId);
+        throw err;
+      }
+    },
+
+    // Leave the line, or turn an offer down. Seats that were held for the offer pass to the next person.
+    async leave(userId, entryId) {
+      const entry = await loadEntry(entryId);
+      assertOwner(entry, userId);
+      if (entry.status === 'waiting') {
+        if (!(await repo.transitionWaitlistEntry(entry.id, 'waiting', 'left'))) throw new DomainError('INVALID_STATE', 'Your place changed; please try again');
+      } else if (entry.status === 'offered') {
+        if (!(await seatService.expireOffer(entry, 'left'))) throw new DomainError('INVALID_STATE', 'Your place changed; please try again');
+      } else {
+        throw new DomainError('INVALID_STATE', `You cannot leave a place that is ${entry.status}`);
+      }
+      return repo.getWaitlistEntry(entry.id);
     },
   };
 }

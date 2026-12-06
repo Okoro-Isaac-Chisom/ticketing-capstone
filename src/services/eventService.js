@@ -35,7 +35,7 @@ export function createEventService({ repo }) {
       const event = await loadEvent(eventId);   // NOT_FOUND first
       assertOrganizer(event, userId);           // then FORBIDDEN
       const fields = validateNewTier(input);    // then VALIDATION
-      const tier = await repo.insertTier({ id: newId(), eventId, ...fields, sold: 0 });
+      const tier = await repo.insertTier({ id: newId(), eventId, ...fields, sold: 0, held: 0 });
       return withSeatsLeft(tier);
     },
 

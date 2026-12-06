@@ -1,35 +1,20 @@
-import { getEvent, createBooking, pay, cancelBooking, ApiError } from '../api.js';
+import { getEvent, createBooking, pay, cancelBooking, getBooking, joinWaitlist, ApiError } from '../api.js';
+import { startCountdown } from '../countdown.js';
 import { el, clear } from '../ui.js';
 import { getSession, redirectToLogin } from '../session.js';
-import { formatPrice, formatDate, checkQuantity, secondsLeft, formatCountdown, MAX_TICKETS } from '../format.js';
+import { formatPrice, formatDate, checkQuantity, MAX_TICKETS } from '../format.js';
 
-// Counts down to `expiresAtMs`, writing "Seats held for 09:41" into `node` every second.
-// `now` and the timer functions are parameters so a test can fake time.
-export function startCountdown({ node, expiresAtMs, onExpire, now = Date.now, setIntervalFn = setInterval, clearIntervalFn = clearInterval }) {
-  let timer = null;
-  const stop = () => clearIntervalFn(timer);
-  const tick = () => {
-    const left = secondsLeft(expiresAtMs, now());
-    node.textContent = `Seats held for ${formatCountdown(left)}`;
-    node.classList.toggle('warn', left <= 60); // turns red in the last minute
-    if (left <= 0) {
-      stop();
-      onExpire();
-    }
-  };
-  timer = setIntervalFn(tick, 1000);
-  tick();
-  return stop;
-}
+export { startCountdown };
 
 const messageFor = (err) => (err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
 
 // The event page: tickets, then checkout, then confirmation.
 export async function initEvent({ root = document.querySelector('#app'), search = globalThis.location?.search ?? '' } = {}) {
-  const eventId = new URLSearchParams(search).get('id');
+  const params = new URLSearchParams(search);
+  const eventId = params.get('id');
   if (!eventId) return showProblem(root, 'No event was chosen.');
   try {
-    render(root, eventId, await getEvent(eventId));
+    render(root, eventId, await getEvent(eventId), params.get('resume')); // ?resume=REF continues paying for a booking
   } catch (err) {
     showProblem(root, err instanceof ApiError && err.code === 'NOT_FOUND' ? 'We could not find that event.' : messageFor(err));
   } finally {
@@ -46,11 +31,17 @@ function showProblem(root, message) {
   );
 }
 
-function render(root, eventId, initial) {
+function render(root, eventId, initial, resumeReference) {
   let data = initial;
   let stopCountdown = () => {};
 
-  const pageMessage = el('p', { class: 'form-error', role: 'alert' }); // errors for the whole page
+  const pageMessage = el('p', { class: 'form-error', role: 'alert' }); // errors (or a notice) for the whole page
+  // Show a message in the right style: an error (red, announced at once) or a notice (green, polite).
+  function showMessage(text, kind = 'error') {
+    pageMessage.className = kind === 'error' ? 'form-error' : 'notice';
+    pageMessage.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    pageMessage.textContent = text;
+  }
   const ticketsSection = el('section', { 'aria-labelledby': 'tickets-heading' });
   const checkoutSection = el('section', { 'aria-labelledby': 'checkout-heading', hidden: true });
 
@@ -63,6 +54,7 @@ function render(root, eventId, initial) {
     pageMessage, ticketsSection, checkoutSection,
   );
   drawTickets();
+  if (resumeReference) resumeCheckout(resumeReference);
 
   // ---------- step 1: choose tickets ----------
   function drawTickets() {
@@ -76,19 +68,20 @@ function render(root, eventId, initial) {
     const errorId = `qty-error-${tier.id}`;
     const error = el('p', { id: errorId, class: 'field-error', role: 'alert' });
     // A person can never pick more than 10 or more than the seats left.
+    // A sold-out tier cannot be booked, but a person can join its WAITLIST (for 1 to 10 tickets).
     const input = el('input', {
       id: inputId, name: 'quantity', type: 'number', min: 1, step: 1, inputmode: 'numeric',
-      max: soldOut ? undefined : Math.min(MAX_TICKETS, tier.seatsLeft),
-      value: soldOut ? undefined : '1', disabled: soldOut, 'aria-describedby': errorId,
+      max: soldOut ? MAX_TICKETS : Math.min(MAX_TICKETS, tier.seatsLeft),
+      value: '1', 'aria-describedby': errorId,
     });
-    const button = el('button', { type: 'submit', class: 'button primary', disabled: soldOut, text: soldOut ? 'Sold out' : 'Reserve tickets' });
+    const button = el('button', { type: 'submit', class: soldOut ? 'button' : 'button primary', text: soldOut ? 'Join waitlist' : 'Reserve tickets' });
 
     return el('form', {
       class: `tier${soldOut ? ' is-sold-out' : ''}`,
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
-        const check = checkQuantity(input.value, tier.seatsLeft);
+        const check = checkQuantity(input.value, soldOut ? MAX_TICKETS : tier.seatsLeft);
         if (!check.ok) {
           error.textContent = check.message;
           input.setAttribute('aria-invalid', 'true');
@@ -97,7 +90,7 @@ function render(root, eventId, initial) {
         }
         error.textContent = '';
         input.removeAttribute('aria-invalid');
-        await reserve(tier, check.quantity, button);
+        await (soldOut ? joinLine(tier, check.quantity, button) : reserve(tier, check.quantity, button));
       },
     }, [
       el('div', { class: 'tier-info' }, [
@@ -107,13 +100,13 @@ function render(root, eventId, initial) {
           ? el('span', { class: 'badge sold-out', text: 'Sold out' })
           : el('span', { class: `badge${tier.seatsLeft <= 5 ? ' low' : ''}`, text: `${tier.seatsLeft} left` }),
       ]),
-      el('div', { class: 'field' }, [el('label', { for: inputId, text: `Number of ${tier.name} tickets` }), input, error]),
+      el('div', { class: 'field' }, [el('label', { for: inputId, text: soldOut ? `Number of ${tier.name} tickets you want` : `Number of ${tier.name} tickets` }), input, error]),
       button,
     ]);
   }
 
   async function reserve(tier, quantity, button) {
-    pageMessage.textContent = '';
+    showMessage('');
     if (!getSession()) return redirectToLogin(); // booking needs an account; we come back here afterwards
     button.disabled = true;
     button.textContent = 'Reserving...';
@@ -121,17 +114,48 @@ function render(root, eventId, initial) {
       const booking = await createBooking({ eventId, tierId: tier.id, quantity });
       showCheckout(booking, tier);
     } catch (err) {
-      pageMessage.textContent = messageFor(err);
+      showMessage(messageFor(err));
       await refresh(); // someone may have taken the seats: show the real numbers
     }
     return undefined;
+  }
+
+  // Join the waitlist for a sold-out tier.
+  async function joinLine(tier, quantity, button) {
+    showMessage('');
+    if (!getSession()) return redirectToLogin();
+    button.disabled = true;
+    try {
+      const entry = await joinWaitlist({ tierId: tier.id, quantity });
+      showMessage(`You are number ${entry.position} in line for ${tier.name}. If seats free up we will hold them for you: look under "My tickets" for your offer.`, 'notice');
+    } catch (err) {
+      showMessage(messageFor(err)); // for example: ALREADY_ON_WAITLIST
+    } finally {
+      button.disabled = false;
+    }
+    return undefined;
+  }
+
+  // Continue paying for a booking that already exists (for example one made by accepting a waitlist offer).
+  async function resumeCheckout(reference) {
+    try {
+      const booking = await getBooking(reference);
+      const tier = data.tiers.find((t) => t.id === booking.tierId);
+      if (booking.status !== 'pending' || !tier || booking.eventId !== eventId) {
+        showMessage(booking.status === 'paid' ? 'That booking is already paid.' : 'That booking can no longer be paid for.');
+        return;
+      }
+      showCheckout(booking, tier);
+    } catch (err) {
+      showMessage(messageFor(err));
+    }
   }
 
   async function refresh() {
     try {
       data = await getEvent(eventId);
     } catch (err) {
-      pageMessage.textContent = messageFor(err);
+      showMessage(messageFor(err));
     }
     drawTickets();
     ticketsSection.hidden = false;

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check in | Event Ticketing</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#app">Skip to check-in</a>
+  <header class="site-header" id="site-header"><a class="site-title" href="/index.html">Event Ticketing</a></header>
+
+  <main id="app" aria-busy="true">
+    <h1>Check in tickets</h1>
+    <p id="status-line" role="status">Loading your events...</p>
+
+    <form id="checkin-form" class="panel" novalidate hidden>
+      <div class="field">
+        <label for="event">Event you are working</label>
+        <select id="event" name="eventId"></select>
+      </div>
+      <div class="field">
+        <label for="code">Ticket code (paste it, or scan the QR code)</label>
+        <textarea id="code" name="code" rows="3" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea>
+      </div>
+      <div class="actions">
+        <button type="submit" class="button primary">Check in</button>
+        <button type="button" id="scan" class="button" hidden>Scan with camera</button>
+        <button type="button" id="stop-scan" class="button" hidden>Stop camera</button>
+      </div>
+    </form>
+
+    <video id="preview" class="preview" playsinline muted hidden></video>
+    <div id="result" aria-live="assertive"></div>
+  </main>
+
+  <script type="module" src="/js/checkin-main.js"></script>
+</body>
+</html>

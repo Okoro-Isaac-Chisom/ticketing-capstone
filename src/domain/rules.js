@@ -32,9 +32,9 @@ export function validateQuantity(quantity) {
   return quantity;
 }
 
-// Seats still available in a tier.
+// Seats a new customer can still book: not sold, and not HELD for someone on the waitlist.
 export function seatsLeft(tier) {
-  return tier.capacity - tier.sold;
+  return tier.capacity - tier.sold - (tier.held ?? 0);
 }
 
 // The flat view of an event that search and sorting work on.

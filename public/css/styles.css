@@ -104,35 +104,24 @@ fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem; 
 .tier-form { border-top: 1px solid var(--line); margin-top: 0.75rem; padding-top: 0.75rem; }
 .tier-form h4 { margin: 0 0 0.5rem; }
 a.button { display: inline-block; text-decoration: none; }
-/* Build 9: QR ticket display */
 
-.qr-ticket-section {
-  margin-top: 20px;
-  padding: 16px;
-  border: 1px solid #ddd;
-  border-radius: 10px;
-}
+/* ----- cancel confirmation and waitlist offers (Build 8) ----- */
+.confirm-panel { margin-top: 0.75rem; padding: 0.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.confirm-panel[hidden] { display: none; }
+.offer-card { list-style: none; border: 2px solid var(--ok); border-radius: 8px; padding: 1rem; background: #fff; }
+.offer-card h3 { margin-top: 0; }
+.notice { color: var(--ok); font-weight: 600; margin: 0 0 0.75rem; }
+h2 + .booking-list, .booking-list + h2 { margin-top: 1.5rem; }
 
-.qr-ticket-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-}
-
-.qr-ticket-card {
-  padding: 16px;
-  border: 1px solid #ddd;
-  border-radius: 8px;
-  text-align: center;
-  background: white;
-  max-width: 260px;
-}
-
-.ticket-qr-image {
-  display: block;
-  width: 220px;
-  height: 220px;
-  max-width: 100%;
-  object-fit: contain;
-  margin: 12px auto;
-}
+/* ----- tickets with QR codes and the check-in screen (Build 9) ----- */
+.ticket { margin: 0.75rem 0; }
+.qr { display: block; max-width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); background: #fff; }
+.ticket-code { display: block; word-break: break-all; margin: 0.5rem 0; padding: 0.5rem; background: var(--panel); border-radius: 6px; font-size: 0.85rem; }
+textarea { font: inherit; padding: 0.5rem; border: 1px solid #6b7580; border-radius: 6px; width: 100%; }
+.preview { width: 100%; max-width: 24rem; border-radius: 8px; margin: 0.75rem 0; }
+.preview[hidden] { display: none; }
+.result-card { margin-top: 1rem; padding: 1rem 1.25rem; border-radius: 8px; border: 4px solid; background: #fff; }
+.result-card h2 { margin: 0 0 0.25rem; font-size: 2rem; letter-spacing: 0.04em; }
+.result-card.ok { border-color: var(--ok); color: var(--ok); }
+.result-card.bad { border-color: var(--danger); color: var(--danger); }
+.result-card p { margin: 0.1rem 0; color: var(--text); font-size: 1.1rem; }

@@ -1,30 +1,32 @@
-
-name: CI
+# Runs the whole test suite on GitHub's servers for every push and every pull request.
+# A red cross on a pull request means a test failed: do not merge until it is green.
+name: Tests
 
 on:
   push:
   pull_request:
-    branches:
-      - main
+
+# The least access the job needs: it only reads the code.
+permissions:
+  contents: read
 
 jobs:
   test:
-    name: Run automated tests
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
     steps:
-      - name: Check out repository
+      - name: Get the code
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
-          cache: npm
+          node-version: 22   # the project needs 22.13 or newer (built-in SQLite)
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run test suite
+      # The project has no outside packages, so there is nothing to install.
+      - name: Run the tests
         run: npm test
-
+        env:
+          # Throw-away values used ONLY by this CI run. Real secrets are never stored in the repository.
+          TOKEN_SECRET: ci-only-token-secret-not-a-real-secret-0001
+          TICKET_SECRET: ci-only-ticket-secret-not-a-real-secret-0002

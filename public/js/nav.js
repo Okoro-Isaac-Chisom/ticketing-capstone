@@ -9,6 +9,7 @@ export function renderNav(header, user, onLogout) {
   const links = [el('a', { href: '/index.html', text: 'Events' })];
   if (user?.role === 'attendee') links.push(el('a', { href: '/tickets.html', text: 'My tickets' }));
   if (user?.role === 'organizer') links.push(el('a', { href: '/organizer.html', text: 'My events' }));
+  if (user?.role === 'staff') links.push(el('a', { href: '/checkin.html', text: 'Check in' }));
 
   header.append(
     el('a', { class: 'site-title', href: '/index.html', text: 'Event Ticketing' }),

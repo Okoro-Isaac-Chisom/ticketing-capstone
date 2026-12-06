@@ -1,766 +1,157 @@
-import { DomainError } from "../domain/errors.js";
-
 // The in-memory repository: the ONLY place that knows how data is stored.
 // Services receive it as an argument and call these async methods, so in
 // Build 5 we can swap in a SQLite repository without touching the services.
 //
 // Every method returns COPIES (structuredClone) so a caller can never change
 // stored data by accident; to save a change you must call an update method.
+import { DomainError } from '../domain/errors.js';
 
 export function createMemoryRepository() {
-  const events =
-    new Map();
-  const tiers =
-    new Map();
-  const bookings =
-    new Map();
-  const byReference =
-    new Map();
-  const users =
-    new Map();
-  const userByEmail =
-    new Map();
-  const waitlist =
-    new Map();
+  const events = new Map();       // id        -> event
+  const tiers = new Map();        // id        -> tier
+  const bookings = new Map();     // id        -> booking
+  const byReference = new Map();  // reference -> booking id (O(1) lookup)
+  const waitlist = new Map();     // id        -> waitlist entry (insertion order = the line)
+  const staff = new Set();        // 'eventId|userId' pairs: who may check in which event
+  const users = new Map();        // id        -> user (with passwordHash)
+  const userByEmail = new Map();  // email     -> user id
 
-  // Build 9: individual tickets issued after successful payment.
-  const tickets =
-    new Map();
-
-  const copy =
-    (
-      value,
-    ) =>
-      value ===
-      undefined
-        ? undefined
-        : structuredClone(
-            value,
-          );
-
+  const copy = (value) => (value === undefined ? undefined : structuredClone(value));
   // Updating something that does not exist is a bug in OUR code, not bad user input.
-  const mustExist =
-    (
-      map,
-      record,
-      what,
-    ) => {
-      if (
-        !map.has(
-          record.id,
-        )
-      ) {
-        throw new Error(
-          `Cannot update missing ${what} ${record.id}`,
-        );
-      }
-    };
+  const mustExist = (map, record, what) => {
+    if (!map.has(record.id)) throw new Error(`Cannot update missing ${what} ${record.id}`);
+  };
 
   return {
     // ----- events -----
-
-    async insertEvent(
-      event,
-    ) {
-      events.set(
-        event.id,
-        copy(
-          event,
-        ),
-      );
-      return copy(
-        event,
-      );
-    },
-
-    async getEvent(
-      id,
-    ) {
-      return copy(
-        events.get(
-          id,
-        ),
-      );
-    },
-
-    async updateEvent(
-      event,
-    ) {
-      mustExist(
-        events,
-        event,
-        "event",
-      );
-      events.set(
-        event.id,
-        copy(
-          event,
-        ),
-      );
-      return copy(
-        event,
-      );
-    },
-
-    async listEvents() {
-      return [
-        ...events.values(),
-      ].map(
-        copy,
-      );
-    },
+    async insertEvent(event) { events.set(event.id, copy(event)); return copy(event); },
+    async getEvent(id) { return copy(events.get(id)); },
+    async updateEvent(event) { mustExist(events, event, 'event'); events.set(event.id, copy(event)); return copy(event); },
+    async listEvents() { return [...events.values()].map(copy); },
 
     // ----- tiers -----
+    async insertTier(tier) { tiers.set(tier.id, copy(tier)); return copy(tier); },
+    async getTier(id) { return copy(tiers.get(id)); },
+    async listTiers() { return [...tiers.values()].map(copy); },
+    async listTiersByEvent(eventId) { return [...tiers.values()].filter((t) => t.eventId === eventId).map(copy); },
 
-    async insertTier(
-      tier,
-    ) {
-      tiers.set(
-        tier.id,
-        copy(
-          tier,
-        ),
-      );
-      return copy(
-        tier,
-      );
-    },
-
-    async getTier(
-      id,
-    ) {
-      return copy(
-        tiers.get(
-          id,
-        ),
-      );
-    },
-
-    async listTiers() {
-      return [
-        ...tiers.values(),
-      ].map(
-        copy,
-      );
-    },
-
-    async listTiersByEvent(
-      eventId,
-    ) {
-      return [
-        ...tiers.values(),
-      ]
-        .filter(
-          (
-            tier,
-          ) =>
-            tier.eventId ===
-            eventId,
-        )
-        .map(
-          copy,
-        );
-    },
-
-    // Take quantity seats if enough are left.
-    // The check and change happen without an await between them.
-
-    async reserveSeats(
-      tierId,
-      quantity,
-    ) {
-      const tier =
-        tiers.get(
-          tierId,
-        );
-
-      if (
-        !tier ||
-        tier.sold +
-          quantity >
-          tier.capacity
-      ) {
-        return false;
-      }
-
-      tier.sold +=
-        quantity;
+    // Take `quantity` seats if enough are left. The check and the change happen in
+    // one step with no `await` between them, so they cannot be interleaved.
+    async reserveSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || tier.sold + (tier.held ?? 0) + quantity > tier.capacity) return false;
+      tier.sold += quantity;
       return true;
     },
-
-    async releaseSeats(
-      tierId,
-      quantity,
-    ) {
-      const tier =
-        tiers.get(
-          tierId,
-        );
-
-      if (
-        !tier ||
-        tier.sold -
-          quantity <
-          0
-      ) {
-        return false;
-      }
-
-      tier.sold -=
-        quantity;
+    // HOLD seats for a waitlist offer (they count as taken, so nobody else can book them).
+    async holdSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || tier.sold + (tier.held ?? 0) + quantity > tier.capacity) return false;
+      tier.held = (tier.held ?? 0) + quantity;
+      return true;
+    },
+    async releaseHold(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || (tier.held ?? 0) - quantity < 0) return false;
+      tier.held -= quantity;
+      return true;
+    },
+    // An accepted offer: the held seats become sold seats in ONE step.
+    async convertHold(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || (tier.held ?? 0) - quantity < 0) return false;
+      tier.held -= quantity;
+      tier.sold += quantity;
+      return true;
+    },
+    async releaseSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || tier.sold - quantity < 0) return false;
+      tier.sold -= quantity;
       return true;
     },
 
     // ----- users -----
-
-    async insertUser(
-      user,
-    ) {
-      if (
-        userByEmail.has(
-          user.email,
-        )
-      ) {
-        throw new DomainError(
-          "EMAIL_TAKEN",
-          "That email is already registered",
-        );
-      }
-
-      users.set(
-        user.id,
-        copy(
-          user,
-        ),
-      );
-      userByEmail.set(
-        user.email,
-        user.id,
-      );
-
-      return copy(
-        user,
-      );
+    async insertUser(user) {
+      if (userByEmail.has(user.email)) throw new DomainError('EMAIL_TAKEN', 'That email is already registered');
+      users.set(user.id, copy(user));
+      userByEmail.set(user.email, user.id);
+      return copy(user);
     },
-
-    async getUserById(
-      id,
-    ) {
-      return copy(
-        users.get(
-          id,
-        ),
-      );
-    },
-
-    async getUserByEmail(
-      email,
-    ) {
-      return copy(
-        users.get(
-          userByEmail.get(
-            email,
-          ),
-        ),
-      );
-    },
+    async getUserById(id) { return copy(users.get(id)); },
+    async getUserByEmail(email) { return copy(users.get(userByEmail.get(email))); },
 
     // ----- bookings -----
-
-    async insertBooking(
-      booking,
-    ) {
-      bookings.set(
-        booking.id,
-        copy(
-          booking,
-        ),
-      );
-      byReference.set(
-        booking.reference,
-        booking.id,
-      );
-
-      return copy(
-        booking,
-      );
+    async insertBooking(booking) {
+      bookings.set(booking.id, copy(booking));
+      byReference.set(booking.reference, booking.id);
+      return copy(booking);
     },
-
     // A person's own bookings, newest first.
-    async listBookingsByUser(
-      userId,
-    ) {
-      return [
-        ...bookings.values(),
-      ]
-        .filter(
-          (
-            booking,
-          ) =>
-            booking.userId ===
-            userId,
-        )
-        .reverse()
-        .sort(
-          (
-            a,
-            b,
-          ) =>
-            b.createdAt.localeCompare(
-              a.createdAt,
-            ),
-        )
-        .map(
-          copy,
-        );
+    async listBookingsByUser(userId) {
+      return [...bookings.values()].filter((b) => b.userId === userId).reverse()
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(copy);
     },
-
-    async getBookingByReference(
-      reference,
-    ) {
-      return copy(
-        bookings.get(
-          byReference.get(
-            reference,
-          ),
-        ),
-      );
-    },
-
-    // Change status only if it is still `from`.
-    // Optional charge/refund details are saved in the same step.
-
-    async transitionBooking(
-      reference,
-      from,
-      to,
-      {
-        chargeId = null,
-        refundCents = null,
-        refundId = null,
-      } = {},
-    ) {
-      const booking =
-        bookings.get(
-          byReference.get(
-            reference,
-          ),
-        );
-
-      if (
-        !booking ||
-        booking.status !==
-          from
-      ) {
-        return false;
+    async getBookingByReference(reference) { return copy(bookings.get(byReference.get(reference))); },
+    // Change the status only if it is still `from` (same contract as the SQLite repository).
+    async transitionBooking(reference, from, to, extras = {}) {
+      const booking = bookings.get(byReference.get(reference));
+      if (!booking || booking.status !== from) return false;
+      booking.status = to;
+      // Only the extras that were given are changed (null/undefined means "leave as it is").
+      for (const key of ['chargeId', 'cancelReason', 'refundCents', 'checkedInAt', 'checkedInBy']) {
+        if (extras[key] !== undefined && extras[key] !== null) booking[key] = extras[key];
       }
-
-      booking.status =
-        to;
-
-      if (
-        chargeId !==
-        null
-      ) {
-        booking.chargeId =
-          chargeId;
-      }
-
-      if (
-        refundCents !==
-        null
-      ) {
-        booking.refundCents =
-          refundCents;
-      }
-
-      if (
-        refundId !==
-        null
-      ) {
-        booking.refundId =
-          refundId;
-      }
-
       return true;
     },
-
-    // Unpaid bookings whose expiry time is at or before nowIso.
-
-    async listExpiredPending(
-      nowIso,
-    ) {
-      return [
-        ...bookings.values(),
-      ]
-        .filter(
-          (
-            booking,
-          ) =>
-            booking.status ===
-              "pending" &&
-            booking.expiresAt &&
-            booking.expiresAt <=
-              nowIso,
-        )
-        .sort(
-          (
-            a,
-            b,
-          ) =>
-            a.expiresAt.localeCompare(
-              b.expiresAt,
-            ),
-        )
-        .map(
-          copy,
-        );
+    // Unpaid bookings whose hold has run out (nowIso is an ISO time string).
+    async listExpiredPendingBookings(nowIso) {
+      return [...bookings.values()]
+        .filter((b) => b.status === 'pending' && b.expiresAt && b.expiresAt <= nowIso)
+        .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)).map(copy);
     },
+    async updateBooking(booking) { mustExist(bookings, booking, 'booking'); bookings.set(booking.id, copy(booking)); return copy(booking); },
 
-    async updateBooking(
-      booking,
-    ) {
-      mustExist(
-        bookings,
-        booking,
-        "booking",
-      );
-
-      bookings.set(
-        booking.id,
-        copy(
-          booking,
-        ),
-      );
-      return copy(
-        booking,
-      );
+    // ----- door staff -----
+    async assignStaff(eventId, userId) { staff.add(`${eventId}|${userId}`); },
+    async isStaffAssigned(eventId, userId) { return staff.has(`${eventId}|${userId}`); },
+    async listStaffIdsForEvent(eventId) {
+      return [...staff].filter((k) => k.startsWith(`${eventId}|`)).map((k) => k.slice(eventId.length + 1));
     },
-
-    // ----- Build 9: tickets and check-in -----
-
-    // Complete payment and create all tickets together.
-    // No await occurs between the checks and changes.
-
-    async completePayment(
-      reference,
-      chargeId,
-      newTickets,
-    ) {
-      const bookingId =
-        byReference.get(
-          reference,
-        );
-      const booking =
-        bookings.get(
-          bookingId,
-        );
-
-      if (
-        !booking ||
-        booking.status !==
-          "pending"
-      ) {
-        return false;
-      }
-
-      if (
-        !Array.isArray(
-          newTickets,
-        )
-      ) {
-        throw new TypeError(
-          "Tickets must be an array",
-        );
-      }
-
-      if (
-        newTickets.length !==
-        booking.quantity
-      ) {
-        throw new Error(
-          "Ticket count must match booking quantity",
-        );
-      }
-
-      if (
-        [
-          ...tickets.values(),
-        ].some(
-          (
-            ticket,
-          ) =>
-            ticket.bookingReference ===
-            reference,
-        )
-      ) {
-        throw new Error(
-          "Tickets already exist for this booking",
-        );
-      }
-
-      const newIds =
-        new Set();
-
-      for (const ticket of newTickets) {
-        if (
-          !ticket.id
-        ) {
-          throw new Error(
-            "Every ticket must have an ID",
-          );
-        }
-
-        if (
-          ticket.bookingReference !==
-          reference
-        ) {
-          throw new Error(
-            "Ticket booking reference does not match",
-          );
-        }
-
-        if (
-          tickets.has(
-            ticket.id,
-          ) ||
-          newIds.has(
-            ticket.id,
-          )
-        ) {
-          throw new Error(
-            `Ticket already exists: ${ticket.id}`,
-          );
-        }
-
-        newIds.add(
-          ticket.id,
-        );
-      }
-
-      // All checks have passed. Now update the booking and save tickets.
-      bookings.set(
-        bookingId,
-        {
-          ...booking,
-          status:
-            "paid",
-          chargeId,
-        },
-      );
-
-      for (const ticket of newTickets) {
-        tickets.set(
-          ticket.id,
-          copy(
-            ticket,
-          ),
-        );
-      }
-
-      return true;
-    },
-
-    async getTicketById(
-      id,
-    ) {
-      return copy(
-        tickets.get(
-          id,
-        ),
-      );
-    },
-
-    async listTicketsByBooking(
-      reference,
-    ) {
-      return [
-        ...tickets.values(),
-      ]
-        .filter(
-          (
-            ticket,
-          ) =>
-            ticket.bookingReference ===
-            reference,
-        )
-        .map(
-          copy,
-        );
-    },
-
-    // A ticket can only be checked in once.
-
-    async checkInTicket(
-      id,
-      checkedInAt,
-    ) {
-      const ticket =
-        tickets.get(
-          id,
-        );
-
-      if (
-        !ticket ||
-        ticket.status !==
-          "valid"
-      ) {
-        return false;
-      }
-
-      tickets.set(
-        id,
-        {
-          ...ticket,
-          status:
-            "checked_in",
-          checkedInAt,
-        },
-      );
-
-      return true;
+    async listEventIdsForStaff(userId) {
+      return [...staff].filter((k) => k.endsWith(`|${userId}`)).map((k) => k.slice(0, k.length - userId.length - 1));
     },
 
     // ----- waitlist -----
-
-    async insertWaitlistEntry(
-      entry,
-    ) {
-      // Same guard as the SQLite partial unique index:
-      // one ACTIVE entry per person and tier.
-
-      const active =
-        [
-          ...waitlist.values(),
-        ].some(
-          (
-            item,
-          ) =>
-            item.tierId ===
-              entry.tierId &&
-            item.userId ===
-              entry.userId &&
-            (item.status ===
-              "waiting" ||
-              item.status ===
-                "offered"),
-        );
-
-      if (
-        active
-      ) {
-        throw new DomainError(
-          "ALREADY_ON_WAITLIST",
-          "You are already on the waitlist for this ticket type",
-        );
+    async insertWaitlistEntry(entry) {
+      for (const e of waitlist.values()) {
+        if (e.tierId === entry.tierId && e.userId === entry.userId && (e.status === 'waiting' || e.status === 'offered')) {
+          throw new DomainError('ALREADY_ON_WAITLIST', 'You are already on the waitlist for this tier');
+        }
       }
-
-      waitlist.set(
-        entry.id,
-        copy(
-          entry,
-        ),
-      );
-      return copy(
-        entry,
-      );
+      waitlist.set(entry.id, copy(entry));
+      return copy(entry);
     },
-
-    async getWaitlistEntry(
-      id,
-    ) {
-      return copy(
-        waitlist.get(
-          id,
-        ),
-      );
+    async getWaitlistEntry(id) { return copy(waitlist.get(id)); },
+    // The people still waiting for a tier, first in line first.
+    async listWaitingEntries(tierId) {
+      return [...waitlist.values()].filter((e) => e.tierId === tierId && e.status === 'waiting').map(copy);
     },
-
-    // Everyone who ever joined this tier, in the order they joined.
-
-    async listWaitlistByTier(
-      tierId,
-    ) {
-      return [
-        ...waitlist.values(),
-      ]
-        .filter(
-          (
-            entry,
-          ) =>
-            entry.tierId ===
-            tierId,
-        )
-        .map(
-          copy,
-        );
+    async listWaitlistByUser(userId) {
+      return [...waitlist.values()].filter((e) => e.userId === userId).reverse().map(copy);
     },
-
-    // One person's entries, newest first.
-
-    async listWaitlistByUser(
-      userId,
-    ) {
-      return [
-        ...waitlist.values(),
-      ]
-        .filter(
-          (
-            entry,
-          ) =>
-            entry.userId ===
-            userId,
-        )
-        .reverse()
-        .map(
-          copy,
-        );
+    // Offers whose time has run out.
+    async listExpiredOffers(nowIso) {
+      return [...waitlist.values()].filter((e) => e.status === 'offered' && e.offerExpiresAt <= nowIso).map(copy);
     },
-
-    // Same contract as transitionBooking:
-    // true = we made the move; false = someone else got there first.
-
-    async transitionWaitlist(
-      id,
-      from,
-      to,
-      {
-        bookingReference = null,
-        offerExpiresAt = null,
-      } = {},
-    ) {
-      const entry =
-        waitlist.get(
-          id,
-        );
-
-      if (
-        !entry ||
-        entry.status !==
-          from
-      ) {
-        return false;
+    // Change an entry's status ONLY IF it still has the status we expect (true = we made the change).
+    async transitionWaitlistEntry(id, from, to, extras = {}) {
+      const entry = waitlist.get(id);
+      if (!entry || entry.status !== from) return false;
+      entry.status = to;
+      for (const key of ['offerExpiresAt', 'bookingReference']) {
+        if (extras[key] !== undefined && extras[key] !== null) entry[key] = extras[key];
       }
-
-      entry.status =
-        to;
-
-      if (
-        bookingReference !==
-        null
-      ) {
-        entry.bookingReference =
-          bookingReference;
-      }
-
-      if (
-        offerExpiresAt !==
-        null
-      ) {
-        entry.offerExpiresAt =
-          offerExpiresAt;
-      }
-
       return true;
     },
   };

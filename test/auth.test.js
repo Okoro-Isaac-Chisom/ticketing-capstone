@@ -98,15 +98,17 @@ describe('signed tokens', () => {
   });
 });
 
-test('config: TOKEN_SECRET must be long enough, and a random one is made when missing', () => {
+test('config: secrets must be long enough, and random ones are made when missing (development only)', () => {
   assert.throws(() => loadConfig({ TOKEN_SECRET: 'too-short' }));
+  assert.throws(() => loadConfig({ TICKET_SECRET: 'too-short' }));
   const generated = loadConfig({});
   assert.equal(generated.secretWasGenerated, true);
-  assert.ok(generated.tokenSecret.length >= 32);
+  assert.ok(generated.tokenSecret.length >= 32 && generated.ticketSecret.length >= 32);
   assert.notEqual(loadConfig({}).tokenSecret, generated.tokenSecret);
-  const given = loadConfig({ TOKEN_SECRET: 'x'.repeat(40) });
+  const given = loadConfig({ TOKEN_SECRET: 'x'.repeat(40), TICKET_SECRET: 'y'.repeat(40) });
   assert.equal(given.secretWasGenerated, false);
   assert.equal(given.tokenSecret, 'x'.repeat(40));
+  assert.equal(given.ticketSecret, 'y'.repeat(40));
 });
 
 // ---------- the API: signup, login, roles, privacy (both repositories) ----------
@@ -120,7 +122,7 @@ for (const [name, makeRepo] of Object.entries(repositories)) {
     let server; let base; let repo; let clock = Date.now();
     before(async () => {
       repo = makeRepo();
-      server = createApp({ publicDir, repo, tokenSecret: TEST_SECRET, now: () => clock, logger: { error() {} } });
+      server = createApp({ publicDir, repo, tokenSecret: TEST_SECRET, clock: { now: () => clock }, logger: { error() {} } });
       await new Promise((resolve) => server.listen(0, resolve));
       base = `http://127.0.0.1:${server.address().port}`;
     });

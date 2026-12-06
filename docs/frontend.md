@@ -47,7 +47,16 @@ because it returns the same shapes the Build 6 mock did (a `CONTRACT` test in `t
 - After login the page returns to where the person came from (`?next=`), but only to a path on this site.
 - A click handler must save `e.currentTarget` in a variable **before** any `await` (it is `null` afterwards). A test checks this.
 
-## Known gap
+## Build 8 screens
 
-The hold countdown needs `expiresAt` from the server. The real server adds expiry in Build 8, so until then checkout shows no countdown
-(better than a false one).
+- **Cancel** first asks the server what the refund would be (`cancel-preview`) and shows it. Nothing happens until the person confirms.
+- **Sold-out tiers** offer "Join waitlist". **My tickets** shows places in line, and offers with a countdown and an Accept button.
+- **Accepting** opens checkout for those seats (`event.html?id=...&resume=REF`). The same link continues payment for any unpaid booking.
+- The checkout countdown now comes from the server's `expiresAt`, so it is always true.
+
+## Build 9 screens
+
+- **My tickets:** a paid booking shows its **QR code**, drawn on a `<canvas>` (no images or HTML strings, so the strict Content-Security-Policy is happy), plus the code as text with a Copy button.
+- **Check in** (`checkin.html`, staff only): choose the event, then paste or scan a code. The answer is a big word first (ADMITTED, ALREADY USED, INVALID TICKET, WRONG EVENT, CANCELLED, ...), never colour alone. The server decides; the page only shows it.
+- **Door staff** on the organizer dashboard assigns staff accounts to an event by email.
+- Camera scanning appears only in browsers that can read QR codes themselves (`BarcodeDetector`). Pasting always works.

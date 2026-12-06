@@ -46,7 +46,8 @@ export function loginUrl(next) {
 
 // A sensible first page for each kind of account.
 export function homeFor(user) {
-  return user?.role === 'organizer' ? '/organizer.html' : '/index.html';
+  if (user?.role === 'organizer') return '/organizer.html';
+  return user?.role === 'staff' ? '/checkin.html' : '/index.html';
 }
 
 // Send a logged-out visitor to the login page, then back to where they were.

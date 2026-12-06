@@ -1,58 +1,13 @@
-// The app asks a "clock" for the time instead of calling new Date() everywhere.
-// In real use it is the system clock. In tests it is a fake clock that we move by hand,
-// so no test ever has to wait 15 real minutes.
+// Code never calls Date.now() directly where time matters. It asks a CLOCK, so tests can
+// control "now": jump forward a day, an hour or one millisecond, and nothing else changes.
+export const systemClock = { now: () => Date.now() };
 
-export const systemClock =
-  Object.freeze(
-    {
-      now: () =>
-        new Date(),
-    },
-  );
-
-export function createFakeClock(
-  start,
-) {
-  let current =
-    new Date(
-      start,
-    ).getTime();
-  if (
-    Number.isNaN(
-      current,
-    )
-  )
-    throw new Error(
-      "createFakeClock needs a valid start date",
-    );
+// A clock that only moves when you tell it to (for tests).
+export function createFakeClock(startMs = Date.parse('2026-11-20T00:00:00Z')) {
+  let current = startMs;
   return {
-    now: () =>
-      new Date(
-        current,
-      ),
-    advance(
-      ms,
-    ) {
-      current +=
-        ms;
-    }, // move time forward
-    set(
-      date,
-    ) {
-      const t =
-        new Date(
-          date,
-        ).getTime();
-      if (
-        Number.isNaN(
-          t,
-        )
-      )
-        throw new Error(
-          "set needs a valid date",
-        );
-      current =
-        t;
-    },
+    now: () => current,
+    advance(ms) { current += ms; return current; },
+    set(ms) { current = ms; return current; },
   };
 }

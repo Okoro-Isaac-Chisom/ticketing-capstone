@@ -5,11 +5,12 @@ import { getSession, saveSession, clearSession } from './session.js';
 
 // Every server error looks like { error: { code, message } }; here it becomes an ApiError.
 export class ApiError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, details) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    if (details !== undefined) this.details = details; // extra facts, for example when a ticket was first used
   }
 }
 
@@ -41,7 +42,7 @@ async function request(method, path, { body, auth = false, optionalAuth = false 
     const problem = json?.error;
     // The server says the token is no good (expired, edited...): forget it, so the next page asks for a login.
     if (response.status === 401 && problem?.code === 'UNAUTHENTICATED') clearSession();
-    throw new ApiError(response.status, problem?.code ?? 'UNKNOWN', problem?.message ?? 'Something went wrong. Please try again.');
+    throw new ApiError(response.status, problem?.code ?? 'UNKNOWN', problem?.message ?? 'Something went wrong. Please try again.', problem?.details);
   }
   return json;
 }
@@ -95,16 +96,31 @@ export function listMyBookings() {
   return request('GET', '/api/bookings', { auth: true });
 }
 
-export function getMyTickets(
-  reference,
-) {
-  return request(
-    "GET",
-    `/api/bookings/${encodeURIComponent(reference)}/tickets`,
-    {
-      auth: true,
-    },
-  );
+export function getBooking(reference) {
+  return request('GET', `/api/bookings/${encodeURIComponent(reference)}`, { auth: true });
+}
+
+// How much money would come back if this booking were cancelled right now? { refundCents, percent, ... }
+export function previewCancel(reference) {
+  return request('GET', `/api/bookings/${encodeURIComponent(reference)}/cancel-preview`, { auth: true });
+}
+
+// ---------- waitlist (attendees) ----------
+export function joinWaitlist({ tierId, quantity }) {
+  return request('POST', '/api/waitlist', { auth: true, body: { tierId, quantity } });
+}
+
+export function listMyWaitlist() {
+  return request('GET', '/api/waitlist', { auth: true });
+}
+
+// Accepting an offer returns a pending booking that still has to be paid.
+export function acceptOffer(entryId) {
+  return request('POST', `/api/waitlist/${encodeURIComponent(entryId)}/accept`, { auth: true });
+}
+
+export function leaveWaitlist(entryId) {
+  return request('POST', `/api/waitlist/${encodeURIComponent(entryId)}/leave`, { auth: true });
 }
 
 // ---------- events (organizers) ----------
@@ -126,4 +142,22 @@ export function unpublishEvent(eventId) {
 
 export function listMyEvents() {
   return request('GET', '/api/my/events', { auth: true });
+}
+
+// ---------- door staff and check-in ----------
+export function assignStaff(eventId, email) {
+  return request('POST', `/api/events/${encodeURIComponent(eventId)}/staff`, { auth: true, body: { email } });
+}
+
+export function listEventStaff(eventId) {
+  return request('GET', `/api/events/${encodeURIComponent(eventId)}/staff`, { auth: true });
+}
+
+export function listStaffEvents() {
+  return request('GET', '/api/staff/events', { auth: true });
+}
+
+// Check one ticket in. The server decides everything (the browser only passes the code along).
+export function checkin({ eventId, code }) {
+  return request('POST', '/api/checkin', { auth: true, body: { eventId, code } });
 }

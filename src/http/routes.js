@@ -1,617 +1,131 @@
-import { DomainError } from "../domain/errors.js";
+import { DomainError } from '../domain/errors.js';
 
-// Route handlers translate HTTP requests into service calls.
-// Business rules remain inside the domain and service layers.
+// Route handlers only translate HTTP <-> service calls, and run the guards.
+// Business rules live in src/domain and src/services.
 
-function asObject(
-  body,
-) {
-  if (
-    body ===
-    undefined
-  ) {
-    return {};
+// A body must be a JSON object (not an array, string or number).
+// A missing body counts as {} so the service can report what is missing.
+function asObject(body) {
+  if (body === undefined) return {};
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new DomainError('VALIDATION', 'Request body must be a JSON object');
   }
-
-  if (
-    body ===
-      null ||
-    typeof body !==
-      "object" ||
-    Array.isArray(
-      body,
-    )
-  ) {
-    throw new DomainError(
-      "VALIDATION",
-      "Request body must be a JSON object",
-    );
-  }
-
   return body;
 }
 
-function criteriaFromQuery(
-  query,
-) {
-  const criteria =
-    {};
-
-  for (const key of [
-    "q",
-    "city",
-    "from",
-    "to",
-  ]) {
-    if (
-      query.has(
-        key,
-      )
-    ) {
-      criteria[
-        key
-      ] =
-        query.get(
-          key,
-        );
-    }
+// Turn ?q=&city=&from=&to=&maxPriceCents=&onlyAvailable=&sort= into search criteria.
+// Query values are always text, so numbers and booleans are converted here.
+function criteriaFromQuery(query) {
+  const criteria = {};
+  for (const key of ['q', 'city', 'from', 'to']) {
+    if (query.has(key)) criteria[key] = query.get(key);
   }
-
-  if (
-    query.has(
-      "maxPriceCents",
-    )
-  ) {
-    criteria.maxPriceCents =
-      Number(
-        query.get(
-          "maxPriceCents",
-        ),
-      );
+  if (query.has('maxPriceCents')) criteria.maxPriceCents = Number(query.get('maxPriceCents')); // "12.5" or "abc" fail validation later
+  if (query.has('onlyAvailable')) {
+    const v = query.get('onlyAvailable');
+    if (v !== 'true' && v !== 'false') throw new DomainError('VALIDATION', 'onlyAvailable must be true or false');
+    criteria.onlyAvailable = v === 'true';
   }
-
-  if (
-    query.has(
-      "onlyAvailable",
-    )
-  ) {
-    const value =
-      query.get(
-        "onlyAvailable",
-      );
-
-    if (
-      value !==
-        "true" &&
-      value !==
-        "false"
-    ) {
-      throw new DomainError(
-        "VALIDATION",
-        "onlyAvailable must be true or false",
-      );
-    }
-
-    criteria.onlyAvailable =
-      value ===
-      "true";
-  }
-
-  return {
-    criteria,
-    sortBy:
-      query.get(
-        "sort",
-      ) ??
-      "date",
-  };
+  return { criteria, sortBy: query.get('sort') ?? 'date' };
 }
 
-export function registerRoutes(
-  router,
-  services,
-) {
-  // Public health check.
-  // This route must also work when services are not supplied.
-  router.add(
-    "GET",
-    "/health",
-    async () => ({
-      body: {
-        status:
-          "ok",
-      },
-    }),
-  );
+export function registerRoutes(router, services) {
+  router.add('GET', '/health', () => ({ status: 200, body: { status: 'ok' } }));
+  if (!services) return; // Build 3 tests register only /health
 
-  // Some older tests register only the health route.
-  if (
-    !services
-  ) {
-    return;
-  }
+  const { eventService, bookingService, waitlistService, checkinService, staffService, authService, guards } = services;
+  const { requireUser, optionalUser, requireRole } = guards;
 
-  const {
-    eventService,
-    bookingService,
-    waitlistService,
-    authService,
-    ticketService,
-    guards,
-  } =
-    services;
-
-  const {
-    requireUser,
-    optionalUser,
-    requireRole,
-  } =
-    guards;
-
-  // ----- common role guards -----
-
-  const organizerOnly =
-    async (
-      req,
-    ) =>
-      requireRole(
-        await requireUser(
-          req,
-        ),
-        "organizer",
-      );
-
-  const attendeeOnly =
-    async (
-      req,
-    ) =>
-      requireRole(
-        await requireUser(
-          req,
-        ),
-        "attendee",
-      );
-
-  const staffOnly =
-    async (
-      req,
-    ) =>
-      requireRole(
-        await requireUser(
-          req,
-        ),
-        "staff",
-      );
+  // The two common checks, in one place so no route can forget one:
+  const organizerOnly = async (req) => requireRole(await requireUser(req), 'organizer');
+  const attendeeOnly = async (req) => requireRole(await requireUser(req), 'attendee');
+  const staffOnly = async (req) => requireRole(await requireUser(req), 'staff');
 
   // ----- accounts -----
+  router.add('POST', '/api/auth/signup', async ({ body }) => ({ status: 201, body: await authService.signup(asObject(body)) }));
+  router.add('POST', '/api/auth/login', async ({ body }) => ({ body: await authService.login(asObject(body)) }));
+  router.add('GET', '/api/auth/me', async ({ req }) => ({ body: { user: await requireUser(req) } }));
 
-  router.add(
-    "POST",
-    "/api/auth/signup",
-    async ({
-      body,
-    }) => {
-      const data =
-        asObject(
-          body,
-        );
+  // ----- events (organizers) -----
+  router.add('POST', '/api/events', async ({ req, body }) => ({
+    status: 201,
+    body: await eventService.createEvent((await organizerOnly(req)).id, asObject(body)),
+  }));
+  router.add('POST', '/api/events/:id/tiers', async ({ req, params, body }) => ({
+    status: 201,
+    body: await eventService.addTier((await organizerOnly(req)).id, params.id, asObject(body)),
+  }));
+  router.add('POST', '/api/events/:id/publish', async ({ req, params }) => ({
+    body: await eventService.publish((await organizerOnly(req)).id, params.id),
+  }));
+  router.add('POST', '/api/events/:id/unpublish', async ({ req, params }) => ({
+    body: await eventService.unpublish((await organizerOnly(req)).id, params.id),
+  }));
+  // Door staff: the organizer decides who may check in each event.
+  router.add('POST', '/api/events/:id/staff', async ({ req, params, body }) => ({
+    status: 201,
+    body: await staffService.assign((await organizerOnly(req)).id, params.id, asObject(body)),
+  }));
+  router.add('GET', '/api/events/:id/staff', async ({ req, params }) => ({
+    body: await staffService.list((await organizerOnly(req)).id, params.id),
+  }));
+  router.add('GET', '/api/my/events', async ({ req }) => ({
+    body: { events: await eventService.listForOrganizer((await organizerOnly(req)).id) },
+  }));
 
-      // Staff accounts must be created by an administrator.
-      if (
-        data.role ===
-        "staff"
-      ) {
-        throw new DomainError(
-          "FORBIDDEN",
-          "Staff accounts must be created by an administrator",
-        );
-      }
+  // ----- events (public) -----
+  router.add('GET', '/api/events', async ({ query }) => {
+    const { criteria, sortBy } = criteriaFromQuery(query);
+    return { body: { events: await eventService.searchEvents(criteria, sortBy) } };
+  });
+  router.add('GET', '/api/events/:id', async ({ req, params }) => ({
+    // Reading is public, but a draft is shown only to its organizer.
+    body: await eventService.getEvent(params.id, (await optionalUser(req))?.id),
+  }));
 
-      return {
-        status: 201,
-        body: await authService.signup(
-          data,
-        ),
-      };
-    },
-  );
+  // ----- check-in (staff assigned to the event) -----
+  router.add('GET', '/api/staff/events', async ({ req }) => ({
+    body: { events: await staffService.eventsFor((await staffOnly(req)).id) },
+  }));
+  router.add('POST', '/api/checkin', async ({ req, body }) => ({
+    body: await checkinService.admit(await staffOnly(req), asObject(body)),
+  }));
 
-  router.add(
-    "POST",
-    "/api/auth/login",
-    async ({
-      body,
-    }) => ({
-      body: await authService.login(
-        asObject(
-          body,
-        ),
-      ),
-    }),
-  );
+  // ----- bookings (attendees, and only their OWN) -----
+  router.add('GET', '/api/bookings', async ({ req }) => ({
+    body: { bookings: await bookingService.listForUser((await attendeeOnly(req)).id) },
+  }));
+  router.add('POST', '/api/bookings', async ({ req, body }) => ({
+    status: 201,
+    body: await bookingService.book((await attendeeOnly(req)).id, asObject(body)),
+  }));
+  router.add('POST', '/api/bookings/:reference/pay', async ({ req, params, body }) => ({
+    body: await bookingService.pay((await attendeeOnly(req)).id, params.reference, asObject(body)),
+  }));
+  router.add('POST', '/api/bookings/:reference/cancel', async ({ req, params }) => ({
+    body: await bookingService.cancel((await attendeeOnly(req)).id, params.reference),
+  }));
+  router.add('GET', '/api/bookings/:reference', async ({ req, params }) => ({
+    body: await bookingService.getBooking((await attendeeOnly(req)).id, params.reference),
+  }));
+  // How much money would come back if I cancelled now? (shown before the person confirms)
+  router.add('GET', '/api/bookings/:reference/cancel-preview', async ({ req, params }) => ({
+    body: await bookingService.previewCancel((await attendeeOnly(req)).id, params.reference),
+  }));
 
-  router.add(
-    "GET",
-    "/api/auth/me",
-    async ({
-      req,
-    }) => ({
-      body: {
-        user: await requireUser(
-          req,
-        ),
-      },
-    }),
-  );
-
-  // ----- events: organizers -----
-
-  router.add(
-    "POST",
-    "/api/events",
-    async ({
-      req,
-      body,
-    }) => ({
-      status: 201,
-      body: await eventService.createEvent(
-        (
-          await organizerOnly(
-            req,
-          )
-        )
-          .id,
-        asObject(
-          body,
-        ),
-      ),
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/events/:id/tiers",
-    async ({
-      req,
-      params,
-      body,
-    }) => ({
-      status: 201,
-      body: await eventService.addTier(
-        (
-          await organizerOnly(
-            req,
-          )
-        )
-          .id,
-        params.id,
-        asObject(
-          body,
-        ),
-      ),
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/events/:id/publish",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: await eventService.publish(
-        (
-          await organizerOnly(
-            req,
-          )
-        )
-          .id,
-        params.id,
-      ),
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/events/:id/unpublish",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: await eventService.unpublish(
-        (
-          await organizerOnly(
-            req,
-          )
-        )
-          .id,
-        params.id,
-      ),
-    }),
-  );
-
-  router.add(
-    "GET",
-    "/api/my/events",
-    async ({
-      req,
-    }) => ({
-      body: {
-        events:
-          await eventService.listForOrganizer(
-            (
-              await organizerOnly(
-                req,
-              )
-            )
-              .id,
-          ),
-      },
-    }),
-  );
-
-  // ----- events: public -----
-
-  router.add(
-    "GET",
-    "/api/events",
-    async ({
-      query,
-    }) => {
-      const {
-        criteria,
-        sortBy,
-      } =
-        criteriaFromQuery(
-          query,
-        );
-
-      return {
-        body: {
-          events:
-            await eventService.searchEvents(
-              criteria,
-              sortBy,
-            ),
-        },
-      };
-    },
-  );
-
-  router.add(
-    "GET",
-    "/api/events/:id",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: await eventService.getEvent(
-        params.id,
-        (
-          await optionalUser(
-            req,
-          )
-        )
-          ?.id,
-      ),
-    }),
-  );
-
-  // ----- bookings: attendees and their own bookings -----
-
-  router.add(
-    "GET",
-    "/api/bookings",
-    async ({
-      req,
-    }) => ({
-      body: {
-        bookings:
-          await bookingService.listForUser(
-            (
-              await attendeeOnly(
-                req,
-              )
-            )
-              .id,
-          ),
-      },
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/bookings",
-    async ({
-      req,
-      body,
-    }) => ({
-      status: 201,
-      body: await bookingService.book(
-        (
-          await attendeeOnly(
-            req,
-          )
-        )
-          .id,
-        asObject(
-          body,
-        ),
-      ),
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/bookings/:reference/pay",
-    async ({
-      req,
-      params,
-      body,
-    }) => ({
-      body: await bookingService.pay(
-        (
-          await attendeeOnly(
-            req,
-          )
-        )
-          .id,
-        params.reference,
-        asObject(
-          body,
-        ),
-      ),
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/bookings/:reference/cancel",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: await bookingService.cancel(
-        (
-          await attendeeOnly(
-            req,
-          )
-        )
-          .id,
-        params.reference,
-      ),
-    }),
-  );
-
-  router.add(
-    "GET",
-    "/api/bookings/:reference",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: await bookingService.getBooking(
-        (
-          await attendeeOnly(
-            req,
-          )
-        )
-          .id,
-        params.reference,
-      ),
-    }),
-  );
-
-  // ----- QR tickets: attendees and their own tickets -----
-
-  router.add(
-    "GET",
-    "/api/bookings/:reference/tickets",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: {
-        tickets:
-          await ticketService.getTickets(
-            (
-              await attendeeOnly(
-                req,
-              )
-            )
-              .id,
-            params.reference,
-          ),
-      },
-    }),
-  );
-
-  // ----- staff ticket check-in -----
-
-  router.add(
-    "POST",
-    "/api/staff/check-in",
-    async ({
-      req,
-      body,
-    }) => {
-      await staffOnly(
-        req,
-      );
-
-      const data =
-        asObject(
-          body,
-        );
-
-      return {
-        body: await ticketService.checkIn(
-          data.token,
-        ),
-      };
-    },
-  );
-
-  // ----- waitlist: attendees and their own entries -----
-
-  router.add(
-    "POST",
-    "/api/waitlist",
-    async ({
-      req,
-      body,
-    }) => ({
-      status: 201,
-      body: await waitlistService.join(
-        (
-          await attendeeOnly(
-            req,
-          )
-        )
-          .id,
-        asObject(
-          body,
-        ),
-      ),
-    }),
-  );
-
-  router.add(
-    "GET",
-    "/api/waitlist",
-    async ({
-      req,
-    }) => ({
-      body: {
-        entries:
-          await waitlistService.listForUser(
-            (
-              await attendeeOnly(
-                req,
-              )
-            )
-              .id,
-          ),
-      },
-    }),
-  );
-
-  router.add(
-    "POST",
-    "/api/waitlist/:id/leave",
-    async ({
-      req,
-      params,
-    }) => ({
-      body: await waitlistService.leave(
-        (
-          await attendeeOnly(
-            req,
-          )
-        )
-          .id,
-        params.id,
-      ),
-    }),
-  );
+  // ----- waitlist (attendees, and only their OWN places) -----
+  router.add('GET', '/api/waitlist', async ({ req }) => ({
+    body: { entries: await waitlistService.listMine((await attendeeOnly(req)).id) },
+  }));
+  router.add('POST', '/api/waitlist', async ({ req, body }) => ({
+    status: 201,
+    body: await waitlistService.join((await attendeeOnly(req)).id, asObject(body)),
+  }));
+  router.add('POST', '/api/waitlist/:id/accept', async ({ req, params }) => ({
+    status: 201, // accepting creates a (pending) booking
+    body: await waitlistService.accept((await attendeeOnly(req)).id, params.id),
+  }));
+  router.add('POST', '/api/waitlist/:id/leave', async ({ req, params }) => ({
+    body: await waitlistService.leave((await attendeeOnly(req)).id, params.id),
+  }));
 }

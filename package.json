@@ -4,9 +4,7 @@
   "private": true,
   "description": "Event Ticketing and Booking - course capstone",
   "type": "module",
-  "engines": {
-    "node": ">=22.13"
-  },
+  "engines": { "node": ">=22.13" },
   "scripts": {
     "demo": "node scripts/demo.js",
     "benchmark": "node scripts/benchmark-lookup.js",
@@ -15,8 +13,5 @@
     "oversell": "node scripts/oversell-demo.js",
     "api-demo": "node scripts/api-demo.js",
     "test": "node --test --test-reporter=spec"
-  },
-  "dependencies": {
-    "qrcode": "^1.5.4"
   }
 }

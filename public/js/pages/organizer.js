@@ -1,4 +1,4 @@
-import { listMyEvents, createEvent, addTier, publishEvent, unpublishEvent, ApiError } from '../api.js';
+import { listMyEvents, createEvent, addTier, publishEvent, unpublishEvent, assignStaff, listEventStaff, ApiError } from '../api.js';
 import { getSession, redirectToLogin } from '../session.js';
 import { el, clear } from '../ui.js';
 import { formatPrice, formatDate } from '../format.js';
@@ -59,6 +59,33 @@ export async function initOrganizer({ doc = document, redirect = redirectToLogin
       el('button', { type: 'submit', class: 'button', text: 'Add tier' }),
     ]);
 
+    // ----- door staff: who may check tickets in for this event -----
+    const staffError = el('p', { class: 'form-error', role: 'alert' });
+    const staffNames = el('p', { class: 'meta', text: 'Loading door staff...' });
+    const showStaff = ({ staff }) => { staffNames.textContent = staff.length === 0 ? 'No door staff yet.' : `Door staff: ${staff.map((p) => `${p.name} (${p.email})`).join(', ')}`; };
+    listEventStaff(event.id).then(showStaff).catch(() => { staffNames.textContent = ''; });
+    const staffEmailId = `staff-email-${event.id}`;
+    const staffEmail = el('input', { id: staffEmailId, name: 'email', type: 'email', autocomplete: 'off', required: true });
+    const staffForm = el('form', {
+      class: 'tier-form', novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        staffError.textContent = '';
+        try {
+          showStaff(await assignStaff(event.id, staffEmail.value));
+          staffEmail.value = '';
+        } catch (err) {
+          staffError.textContent = messageFor(err); // for example: they have not signed up as staff yet
+        }
+      },
+    }, [
+      el('h4', { text: 'Door staff' }),
+      staffNames,
+      el('div', { class: 'field' }, [el('label', { for: staffEmailId, text: 'Staff member\'s email (they must have a staff account)' }), staffEmail]),
+      staffError,
+      el('button', { type: 'submit', class: 'button', text: 'Assign to this event' }),
+    ]);
+
     const toggleError = el('p', { class: 'form-error', role: 'alert' });
     const toggle = el('button', {
       type: 'button', class: published ? 'button' : 'button primary',
@@ -84,6 +111,7 @@ export async function initOrganizer({ doc = document, redirect = redirectToLogin
         ? el('p', { text: 'No ticket tiers yet. Add one before you publish.' })
         : el('ul', { class: 'tier-list' }, tiers.map((t) => el('li', { text: `${t.name}: ${formatPrice(t.priceCents)} · ${t.sold} of ${t.capacity} sold` }))),
       tierForm,
+      staffForm,
       el('div', { class: 'actions' }, [toggle, el('a', { class: 'button', href: `/event.html?id=${encodeURIComponent(event.id)}`, text: 'Preview page' })]),
       toggleError,
     ]);

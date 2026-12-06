@@ -30,8 +30,7 @@
 
 ## Known gaps (planned or open)
 
-- **No rate limiting** on login or signup, so passwords can be guessed quickly. Build 9.
-- **No security headers** (Content-Security-Policy and others). Build 9.
+- **Rate limiting and security headers** were added in Build 9 (see `docs/security-checklist.md`).
 - The token lives in **localStorage**, so a script injected into the page could read it. The no-`innerHTML` rule and the Build 9 CSP are what protect it.
 - **No logout on the server.** Tokens are stateless, so "log out" forgets the token in the browser, but a copied token works until it expires.
 - **No password reset** and no email check at signup.

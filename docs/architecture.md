@@ -21,7 +21,7 @@ flowchart TB
 
 (Since Build 4 all layers exist: `src/http` routes, `src/services`, `src/domain` rules and `src/repositories`. Services receive the repository and the payment gateway as arguments; they never import them. That lets Build 5 swap the in-memory repository for SQLite without touching the services.)
 
-The browser side is described in `docs/frontend.md`, and the login and role rules in `docs/security.md`.
+The browser side is described in `docs/frontend.md`, the login and role rules in `docs/security.md`, and refunds, expiry and the waitlist in `docs/refunds-and-waitlist.md`. Tickets, check-in and the security design are in `docs/security-checklist.md`.
 
 ## 2. Data model
 

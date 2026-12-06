@@ -4,9 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../src/db/connection.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
 import { createMemoryRepository } from '../src/repositories/memory.js';
-import { createEventService } from '../src/services/eventService.js';
-import { createBookingService } from '../src/services/bookingService.js';
-import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
+import { createServices } from '../src/services/index.js';
 import { createApp } from '../src/http/app.js';
 import { bookNaively } from '../scripts/lib/naiveBooking.js';
 import { makeUser, TEST_SECRET } from './helpers.js';
@@ -18,11 +16,10 @@ const publicDir = fileURLToPath(new URL('../public', import.meta.url));
 async function setup(makeRepo, capacity) {
   const db = openDatabase(':memory:');
   const repo = makeRepo(db);
-  const events = createEventService({ repo });
+  const { eventService: events, bookingService: bookings } = createServices({ repo, tokenSecret: TEST_SECRET });
   const event = await events.createEvent('org-1', { title: 'Last Ticket Gala', city: 'Lagos', venue: 'Hall', startsAt: '2027-03-20T18:00:00Z' });
   const tier = await events.addTier('org-1', event.id, { name: 'General', priceCents: 100, capacity });
   await events.publish('org-1', event.id);
-  const bookings = createBookingService({ repo, gateway: createMockPaymentGateway() });
   return { db, repo, bookings, eventId: event.id, tierId: tier.id };
 }
 

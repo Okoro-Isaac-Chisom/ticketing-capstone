@@ -111,7 +111,7 @@ export async function getEvent(eventId) {
   const { tiers, ...rest } = event;
   return {
     event: { ...rest, organizerId: 'mock-organizer', createdAt: '2026-01-01T00:00:00.000Z' },
-    tiers: tiers.map((t) => ({ id: t.id, eventId: event.id, name: t.name, priceCents: t.priceCents, capacity: t.capacity, sold: t.sold, seatsLeft: seatsLeft(t) })),
+    tiers: tiers.map((t) => ({ id: t.id, eventId: event.id, name: t.name, priceCents: t.priceCents, capacity: t.capacity, sold: t.sold, held: 0, seatsLeft: seatsLeft(t) })),
   };
 }
 
@@ -139,6 +139,7 @@ export async function createBooking({ eventId, tierId, quantity }) {
     id: `bk-${data.bookings.size + 1}`, reference, userId: 'mock-user', eventId, tierId, quantity,
     totalCents: tier.priceCents * quantity, // whole cents
     status: 'pending',
+    refundCents: 0,
     createdAt: new Date(clock()).toISOString(),
     expiresAt: new Date(clock() + HOLD_SECONDS * 1000).toISOString(),
   };
@@ -162,7 +163,7 @@ export async function pay({ reference, mockCard = 'success' }) {
   if (mockCard === 'declined') throw new ApiError(402, 'PAYMENT_DECLINED', 'The mock card was declined');
   booking.status = 'paid';
   booking.chargeId = `ch_mock_${booking.id}`;
-  return { ...booking };
+  return { ...booking, ticketCode: `TK1.mock.${booking.reference}` }; // the real server sends a signed code
 }
 
 // POST /api/bookings/:reference/cancel  ->  the cancelled booking (seats are released)
